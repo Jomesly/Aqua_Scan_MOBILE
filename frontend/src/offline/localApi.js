@@ -6,7 +6,14 @@
 
 import { aquaVision } from '../lib/aquaVision.js';
 import { buildOfflineBenchmarks } from './benchmarksData.js';
-import { hashPassword, ROLES, verifyPassword } from './crypto.js';
+import {
+  generateSessionToken,
+  hashPassword,
+  ROLES,
+  sha256Hex,
+  timingSafeEqualHex,
+  verifyPassword,
+} from './crypto.js';
 import { createCapacitorSqliteAdapter, OfflineDatabase } from './db.js';
 import { buildPhotoPaths, createCapacitorPhotoStore } from './photoStore.js';
 import { agreement, errorStats, referRecall } from './rules/evaluation.js';
@@ -43,7 +50,10 @@ import {
 import { fitModels, predictWeight, provisionalModel } from './rules/weight.js';
 import { DEMO_ACCOUNTS, seedOfflineDb } from './seed.js';
 
-export const OFFLINE_SESSION_STORAGE_KEY = 'aquascan.offlineUserId';
+export const OFFLINE_SESSION_STORAGE_KEY = 'aquascan.offlineSessionToken';
+export const OFFLINE_SESSION_SETTING_KEY = 'offline_session';
+export const OFFLINE_SESSION_TTL_S = 12 * 3600;
+const LEGACY_OFFLINE_USER_KEY = 'aquascan.offlineUserId';
 
 const CARETAKER = 'caretaker';
 const TECH = 'technician';
@@ -91,14 +101,19 @@ function parseJsonSafe(raw, fallback) {
   }
 }
 
-function csvEscape(value) {
+const CSV_FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+
+export function csvEscape(value) {
   if (value === null || value === undefined) return '';
-  const str = String(value);
+  let str = String(value);
+  if (typeof value !== 'number' && CSV_FORMULA_PREFIX_RE.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\r\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
   return str;
 }
 
-function rowsToCsv(rows) {
+export function rowsToCsv(rows) {
   if (!rows.length) return '';
   const cols = Object.keys(rows[0]);
   const lines = [cols.map(csvEscape).join(',')];
@@ -140,28 +155,54 @@ export function createLocalApi({
   storage = getDefaultStorage(),
   now = () => Date.now() / 1000,
   passwordIterations,
+  sessionTtlSeconds = OFFLINE_SESSION_TTL_S,
 } = {}) {
   const hashOpts = passwordIterations ? [passwordIterations] : [];
 
-  function getStoredUserId() {
+  function getStoredSessionToken() {
     if (!storage) return null;
     try {
       const raw = storage.getItem(OFFLINE_SESSION_STORAGE_KEY);
-      if (!raw || !/^\d+$/.test(raw)) return null;
-      return Number(raw);
+      if (!raw || !/^[a-f0-9]{64}$/.test(raw)) return null;
+      return raw;
     } catch {
       return null;
     }
   }
 
-  function setStoredUserId(uid) {
+  function setStoredSessionToken(token) {
     if (!storage) return;
     try {
-      if (uid === null || uid === undefined) storage.removeItem(OFFLINE_SESSION_STORAGE_KEY);
-      else storage.setItem(OFFLINE_SESSION_STORAGE_KEY, String(uid));
+      storage.removeItem(LEGACY_OFFLINE_USER_KEY);
+      if (token === null || token === undefined) storage.removeItem(OFFLINE_SESSION_STORAGE_KEY);
+      else storage.setItem(OFFLINE_SESSION_STORAGE_KEY, String(token));
     } catch {
       /* private/restricted storage */
     }
+  }
+
+  async function revokeStoredSession() {
+    setStoredSessionToken(null);
+    await db.run('DELETE FROM settings WHERE key = ?', [OFFLINE_SESSION_SETTING_KEY]);
+  }
+
+  async function revokeSessionForUser(uid) {
+    const rec = await db.getSetting(OFFLINE_SESSION_SETTING_KEY, null);
+    if (rec && rec.user_id === uid) {
+      await revokeStoredSession();
+    }
+  }
+
+  async function issueSession(uid) {
+    const token = generateSessionToken();
+    const tokenHash = await sha256Hex(token);
+    const expiresAt = now() + sessionTtlSeconds;
+    await db.setSetting(OFFLINE_SESSION_SETTING_KEY, {
+      token_hash: tokenHash,
+      user_id: uid,
+      expires_at: expiresAt,
+    });
+    setStoredSessionToken(token);
   }
 
   async function getUser(uid) {
@@ -174,17 +215,31 @@ export function createLocalApi({
   }
 
   async function requireAuth() {
-    const uid = getStoredUserId();
-    if (!uid) throw new LocalApiError('Please log in.', 401);
+    const token = getStoredSessionToken();
+    if (!token) throw new LocalApiError('Please log in.', 401);
+    const rec = await db.getSetting(OFFLINE_SESSION_SETTING_KEY, null);
+    if (!rec || typeof rec.token_hash !== 'string' || typeof rec.expires_at !== 'number' || !rec.user_id) {
+      await revokeStoredSession();
+      throw new LocalApiError('Please log in.', 401);
+    }
+    if (now() >= rec.expires_at) {
+      await revokeStoredSession();
+      throw new LocalApiError('Session expired. Please log in again.', 401);
+    }
+    const tokenHash = await sha256Hex(token);
+    if (!timingSafeEqualHex(tokenHash, rec.token_hash)) {
+      setStoredSessionToken(null);
+      throw new LocalApiError('Please log in.', 401);
+    }
     let user;
     try {
-      user = await getUser(uid);
+      user = await getUser(rec.user_id);
     } catch {
-      setStoredUserId(null);
+      await revokeStoredSession();
       throw new LocalApiError('Please log in.', 401);
     }
     if (!user.active) {
-      setStoredUserId(null);
+      await revokeStoredSession();
       throw new LocalApiError('This account is deactivated.', 401);
     }
     return user;
@@ -234,12 +289,12 @@ export function createLocalApi({
     if (!row || !(await verifyPassword(password, row.pw_hash))) {
       throw new LocalApiError('Wrong username or password.', 401);
     }
-    setStoredUserId(row.id);
+    await issueSession(row.id);
     return getUser(row.id);
   }
 
   async function logout() {
-    setStoredUserId(null);
+    await revokeStoredSession();
     return { ok: true };
   }
 
@@ -308,6 +363,9 @@ export function createLocalApi({
       throw new LocalApiError('You cannot deactivate your own account.', 400);
     }
     await db.update('users', uid, values);
+    if (values.active === 0 || values.pw_hash) {
+      await revokeSessionForUser(uid);
+    }
     return getUser(uid);
   }
 
@@ -617,6 +675,24 @@ export function createLocalApi({
     for (const k of ['sampled_at', 'days_of_culture', 'fish_count_n', 'capture_condition', 'notes']) {
       if (Object.hasOwn(data || {}, k)) values[k] = data[k];
     }
+    if (Object.hasOwn(values, 'days_of_culture')) {
+      if (values.days_of_culture === '' || values.days_of_culture === null) {
+        values.days_of_culture = null;
+      } else {
+        const doc = Number(values.days_of_culture);
+        if (!Number.isFinite(doc) || doc < 0) throw new LocalApiError('Days of culture must be non-negative.', 400);
+        values.days_of_culture = doc;
+      }
+    }
+    if (Object.hasOwn(values, 'fish_count_n')) {
+      if (values.fish_count_n === '' || values.fish_count_n === null) {
+        values.fish_count_n = null;
+      } else {
+        const cnt = Number(values.fish_count_n);
+        if (!Number.isInteger(cnt) || cnt < 0) throw new LocalApiError('Fish count must be a non-negative integer.', 400);
+        values.fish_count_n = cnt;
+      }
+    }
     if (Object.hasOwn(data || {}, 'board_mode')) {
       values.board_mode = data.board_mode ? 1 : 0;
     }
@@ -703,6 +779,10 @@ export function createLocalApi({
     for (const k of ['code', 'scale_weight_g', 'ruler_length_cm']) {
       if (!Object.hasOwn(data || {}, k)) continue;
       let v = data[k];
+      if (k === 'code' && v !== null && v !== '') {
+        v = String(v).trim();
+        if (v.length > 20) throw new LocalApiError('Fish code must be 20 characters or fewer.', 400);
+      }
       if (k !== 'code' && v !== null && v !== '') {
         v = Number(v);
         if (!Number.isFinite(v) || v <= 0) {
@@ -740,35 +820,52 @@ export function createLocalApi({
       throw new LocalApiError('Photo is larger than 20 MB.', 413);
     }
 
+    const t = await getThresholds();
     const stamp = Math.floor(now() * 1000);
     const { rawPath, annotatedPath } = buildPhotoPaths(r.id, fishId, side, stamp);
     await photoStore.savePhoto(rawPath, file);
 
-    const t = await getThresholds();
     let result;
+    let pid;
     try {
-      result = await vision.processPhoto({
-        photoPath: rawPath,
-        annotatedPath,
-        boardMode: Boolean(r.board_mode),
-        boardWidthCm: t.board_width_cm,
-        boardHeightCm: t.board_height_cm,
-        detConf: t.det_conf,
-      });
-    } catch (err) {
-      throw new LocalApiError(err?.message || 'On-device vision processing failed.', 400);
-    }
+      try {
+        result = await vision.processPhoto({
+          photoPath: rawPath,
+          annotatedPath,
+          boardMode: Boolean(r.board_mode),
+          boardWidthCm: t.board_width_cm,
+          boardHeightCm: t.board_height_cm,
+          detConf: t.det_conf,
+        });
+      } catch (err) {
+        throw new LocalApiError(err?.message || 'On-device vision processing failed.', 400);
+      }
 
-    await db.run('UPDATE photos SET current = 0 WHERE fish_id = ? AND side = ?', [fishId, side]);
-    const pid = await db.insert('photos', {
-      fish_id: fishId,
-      side,
-      path: rawPath,
-      annotated_path: result.annotated ? annotatedPath : null,
-      ok: result.ok ? 1 : 0,
-      current: 1,
-      result_json: JSON.stringify(result),
-    });
+      // Insert the new current photo first so a failed insert never clears the previous retake's current flag.
+      pid = await db.insert('photos', {
+        fish_id: fishId,
+        side,
+        path: rawPath,
+        annotated_path: result.annotated ? annotatedPath : null,
+        ok: result.ok ? 1 : 0,
+        current: 1,
+        result_json: JSON.stringify(result),
+      });
+      await db.run('UPDATE photos SET current = 0 WHERE fish_id = ? AND side = ? AND id != ?', [fishId, side, pid]);
+    } catch (err) {
+      if (pid !== undefined && pid !== null) {
+        try {
+          await db.run('DELETE FROM photos WHERE id = ?', [pid]);
+        } catch {
+          // Best-effort rollback of newly inserted photo row.
+        }
+      }
+      if (typeof photoStore.deletePhoto === 'function') {
+        await photoStore.deletePhoto(rawPath);
+        await photoStore.deletePhoto(annotatedPath);
+      }
+      throw err;
+    }
     const fish = await reprocessFish(fishId);
     const photoRow = await db.one('SELECT * FROM photos WHERE id = ?', [pid]);
     return { photo: photoView(photoRow), fish };

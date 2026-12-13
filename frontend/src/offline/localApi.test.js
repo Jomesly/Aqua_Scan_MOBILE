@@ -3,7 +3,7 @@ import { pbkdf2Sync } from 'node:crypto';
 import test from 'node:test';
 import { verifyPassword } from './crypto.js';
 import { OfflineDatabase } from './db.js';
-import { createLocalApi, OFFLINE_SESSION_STORAGE_KEY } from './localApi.js';
+import { createLocalApi, csvEscape, OFFLINE_SESSION_SETTING_KEY, OFFLINE_SESSION_STORAGE_KEY } from './localApi.js';
 import { createNodeSqliteAdapter } from './nodeSqliteAdapter.js';
 import { createMemoryPhotoStore } from './photoStore.js';
 import { DEMO_ACCOUNTS, seedOfflineDb } from './seed.js';
@@ -21,14 +21,16 @@ async function seededDb(t) {
   return db;
 }
 
-function testApi(db, { photoStore = createMemoryPhotoStore(), processPhoto } = {}) {
+function testApi(db, { photoStore = createMemoryPhotoStore(), processPhoto, clock = now, sessionTtlSeconds } = {}) {
   const values = new Map();
   const storage = {
     getItem: (key) => values.get(key) ?? null,
     setItem: (key, value) => values.set(key, String(value)),
     removeItem: (key) => values.delete(key),
   };
-  const api = createLocalApi({ db, photoStore, storage, now, vision: { getModelInfo: () => modelInfo, processPhoto } });
+  const api = createLocalApi({
+    db, photoStore, storage, now: clock, sessionTtlSeconds, vision: { getModelInfo: () => modelInfo, processPhoto },
+  });
   return { ...api, storage };
 }
 
@@ -82,7 +84,9 @@ test('offline API authenticates local users, enforces roles, and clears the sess
   assert.equal(admin.role, 'admin');
   assert.equal(Object.hasOwn(admin, 'pw_hash'), false);
   assert.deepEqual(await request('GET', '/api/auth/me'), admin);
-  assert.equal(storage.getItem(OFFLINE_SESSION_STORAGE_KEY), String(admin.id));
+  const adminToken = storage.getItem(OFFLINE_SESSION_STORAGE_KEY);
+  assert.match(adminToken, /^[a-f0-9]{64}$/);
+  assert.notEqual(adminToken, String(admin.id));
   const pond = await request('POST', '/api/ponds', { name: 'Authorized pond' });
   assert.equal(pond.name, 'Authorized pond');
 
@@ -97,6 +101,96 @@ test('offline API authenticates local users, enforces roles, and clears the sess
   assert.deepEqual(await request('POST', '/api/auth/logout'), { ok: true });
   assert.equal(storage.getItem(OFFLINE_SESSION_STORAGE_KEY), null);
   await assert.rejects(request('GET', '/api/auth/me'), { status: 401 });
+});
+
+test('offline session expiry clears both storage and the database record', async (t) => {
+  const db = await seededDb(t);
+  const sessionTtlSeconds = 60;
+  let seconds = now();
+  const { request, storage } = testApi(db, { clock: () => seconds, sessionTtlSeconds });
+  const admin = await login(request, 'admin');
+
+  seconds += sessionTtlSeconds - 1;
+  assert.deepEqual(await request('GET', '/api/auth/me'), admin);
+  seconds += 2;
+  await assert.rejects(request('GET', '/api/auth/me'), { status: 401 });
+  assert.equal(storage.getItem(OFFLINE_SESSION_STORAGE_KEY), null);
+  assert.equal(await db.getSetting(OFFLINE_SESSION_SETTING_KEY, null), null);
+});
+
+test('offline logout revokes a copied session token in the database', async (t) => {
+  const db = await seededDb(t);
+  const { request, storage } = testApi(db);
+  await login(request, 'admin');
+  const firstToken = storage.getItem(OFFLINE_SESSION_STORAGE_KEY);
+  const admin = await login(request, 'admin');
+  const copiedToken = storage.getItem(OFFLINE_SESSION_STORAGE_KEY);
+  assert.match(copiedToken, /^[a-f0-9]{64}$/);
+  assert.notEqual(copiedToken, firstToken);
+  assert.deepEqual(await request('GET', '/api/auth/me'), admin);
+
+  await request('POST', '/api/auth/logout');
+  assert.equal(await db.getSetting(OFFLINE_SESSION_SETTING_KEY, null), null);
+  storage.setItem(OFFLINE_SESSION_STORAGE_KEY, copiedToken);
+  await assert.rejects(request('GET', '/api/auth/me'), { status: 401 });
+  assert.equal(storage.getItem(OFFLINE_SESSION_STORAGE_KEY), null);
+});
+
+test('fish CSV escapes formula-like text and preserves numeric cells', async (t) => {
+  const formulaCells = [
+    ['=1+1', "'=1+1"],
+    ['+1+1', "'+1+1"],
+    ['-1+1', "'-1+1"],
+    ['@SUM(1)', "'@SUM(1)"],
+    ['\t=1+1', "'\t=1+1"],
+    ['\r=1+1', `"'\r=1+1"`],
+  ];
+  for (const [value, escaped] of formulaCells) assert.equal(csvEscape(value), escaped);
+  assert.equal(csvEscape(25), '25');
+  assert.equal(csvEscape(-12.5), '-12.5');
+
+  const db = await seededDb(t);
+  const { request, fetchBlob } = testApi(db);
+  await login(request, 'admin');
+  const pond = await request('POST', '/api/ponds', { name: '=1+1' });
+  const round = await request('POST', '/api/rounds', { pond_id: pond.id, sampled_at: '2025-01-01' });
+  for (const [note] of formulaCells) {
+    const fish = await request('POST', `/api/rounds/${round.id}/fish`, { scale_weight_g: 25 });
+    await request('POST', `/api/fish/${fish.id}/review`, { signs: 'none', note });
+    // Populate a stored negative estimate to exercise the exporter with numeric data.
+    await db.update('fish', fish.id, { est_weight_g: -12.5 });
+  }
+
+  const csv = await fetchBlob('/api/export/fish.csv');
+  const [header, ...rows] = (await csv.text()).split('\r\n');
+  assert.equal(rows.pop(), '');
+  const columns = header.split(',');
+  const exportedCells = rows.map((row) => {
+    const cells = row.split(',');
+    return ['pond', 'tech_note', 'scale_weight_g', 'est_weight_g'].map((column) => cells[columns.indexOf(column)]);
+  });
+  assert.deepEqual(exportedCells, formulaCells.map(([, escaped]) => ["'=1+1", escaped, '25', '-12.5']));
+});
+
+test('offline photo upload deletes the raw file and commits no photo when vision throws', async (t) => {
+  const db = await seededDb(t);
+  const photoStore = createMemoryPhotoStore();
+  const processPhoto = t.mock.fn(async ({ photoPath }) => {
+    assert.equal(photoStore.files.has(photoPath), true);
+    throw new Error('Vision failed');
+  });
+  const { request } = testApi(db, { photoStore, processPhoto });
+  await login(request, 'admin');
+  const pond = await request('POST', '/api/ponds', { name: 'Photo cleanup pond' });
+  const round = await request('POST', '/api/rounds', { pond_id: pond.id, sampled_at: '2025-01-01' });
+  const fish = await request('POST', `/api/rounds/${round.id}/fish`, {});
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' }), 'fish.jpg');
+
+  await assert.rejects(request('POST', `/api/fish/${fish.id}/photos/A`, form), { status: 400, message: 'Vision failed' });
+  assert.equal(processPhoto.mock.callCount(), 1);
+  assert.equal(photoStore.files.size, 0);
+  assert.deepEqual(await db.all('SELECT id FROM photos'), []);
 });
 
 test('offline API completes a two-photo sampling round, technician review, and CSV export', async (t) => {

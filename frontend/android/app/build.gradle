@@ -16,6 +16,12 @@ android {
         versionCode 1
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // Default to arm64-v8a (~115 MB) for physical phones; pass -PuniversalApk=true for x86/emulator builds.
+        if (!project.hasProperty('universalApk') || !project.property('universalApk').toString().toBoolean()) {
+            ndk {
+                abiFilters 'arm64-v8a'
+            }
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61

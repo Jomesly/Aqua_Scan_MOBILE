@@ -9,17 +9,18 @@ import { ClassBadge, DemoTag, HealthBadge } from '../components/Status';
 import { RoundAssessment } from '../components/Assessment';
 import { api, useResource } from '../lib/api';
 import { can, useAuth } from '../lib/auth';
+import { fishCamera } from '../lib/camera';
 import { fmtDate, fmtNum, SIGNS_LABEL } from '../lib/format';
 
 function PhotoSlot({ fish, side, onDone, disabled }) {
   const photo = fish.photos.find((p) => p.side === side);
   const [busy, setBusy] = useState(false);
+  const [capturing, setCapturing] = useState(false);
   const [err, setErr] = useState(null);
   const id = `ph-${fish.id}-${side}`;
+  const useNativeCamera = fishCamera.isAvailable();
 
-  const upload = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+  const uploadFile = async (file) => {
     if (!file) return;
     setBusy(true);
     setErr(null);
@@ -30,23 +31,63 @@ function PhotoSlot({ fish, side, onDone, disabled }) {
     } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
   };
 
+  const uploadFromInput = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    await uploadFile(file);
+  };
+
+  const captureNative = async () => {
+    if (busy || capturing || disabled) return;
+    setCapturing(true);
+    setErr(null);
+    let file = null;
+    try {
+      file = await fishCamera.captureFishPhoto({ side, quality: 90 });
+    } catch (ex) {
+      setErr(ex.message || 'Camera capture failed.');
+    } finally {
+      setCapturing(false);
+    }
+    if (file) await uploadFile(file);
+  };
+
+  const previewBody = (
+    <>
+      {photo ? (
+        <ApiImage src={photo.annotated_url || photo.url} alt={`Fish ${fish.code} side ${side}`} loading="lazy" />
+      ) : (
+        <span className="ph-inner"><Camera size={26} aria-hidden="true" /><span>Side {side}</span><small>Tap to take photo</small></span>
+      )}
+      {busy && <span className="photo-busy"><Loader2 size={22} className="spin" aria-hidden="true" />Checking and screening…</span>}
+    </>
+  );
+
   return (
     <div className={`photo-slot ${photo ? (photo.ok ? 'ok' : 'bad') : ''}`}>
-      <label htmlFor={id} className="photo-drop">
-        <input id={id} type="file" accept="image/*" capture="environment" onChange={upload} disabled={busy || disabled} />
-        {photo ? (
-          <ApiImage src={photo.annotated_url || photo.url} alt={`Fish ${fish.code} side ${side}`} loading="lazy" />
-        ) : (
-          <span className="ph-inner"><Camera size={26} aria-hidden="true" /><span>Side {side}</span><small>Tap to take photo</small></span>
-        )}
-        {busy && <span className="photo-busy"><Loader2 size={22} className="spin" aria-hidden="true" />Checking and screening…</span>}
-      </label>
+      {useNativeCamera ? (
+        <button type="button" className="photo-drop" onClick={captureNative} disabled={busy || capturing || disabled}
+          aria-label={photo ? `Retake Fish ${fish.code} side ${side} photo` : `Take Fish ${fish.code} side ${side} photo`}>
+          {previewBody}
+        </button>
+      ) : (
+        <label htmlFor={id} className="photo-drop">
+          <input id={id} type="file" accept="image/*" capture="environment" onChange={uploadFromInput} disabled={busy || disabled} />
+          {previewBody}
+        </label>
+      )}
       {photo && (
         <div className="photo-meta">
           <span className="xs"><strong>Side {side}</strong>{photo.length_cm != null && ` · L ${fmtNum(photo.length_cm)} cm`}
             {photo.top && ` · ${photo.top.cls} ${Math.round(photo.top.conf * 100)}%`}</span>
           {!disabled && (
-            <label htmlFor={id} className="btn sm ghost"><RotateCcw size={14} aria-hidden="true" />Retake</label>
+            useNativeCamera ? (
+              <button type="button" className="btn sm ghost" onClick={captureNative} disabled={busy || capturing}>
+                <RotateCcw size={14} aria-hidden="true" />Retake
+              </button>
+            ) : (
+              <label htmlFor={id} className="btn sm ghost"><RotateCcw size={14} aria-hidden="true" />Retake</label>
+            )
           )}
         </div>
       )}

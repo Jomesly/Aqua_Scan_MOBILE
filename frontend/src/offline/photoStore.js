@@ -80,6 +80,18 @@ export function createCapacitorPhotoStore() {
       return new Blob([base64ToUint8Array(String(res.data || ''))], { type: 'image/jpeg' });
     },
 
+    async deletePhoto(relPath) {
+      const clean = assertSafeUploadPath(relPath);
+      try {
+        await Filesystem.deleteFile({
+          path: clean,
+          directory: Directory.Data,
+        });
+      } catch {
+        // File may already be removed or never created.
+      }
+    },
+
     async deleteRoundDir(roundId) {
       const dir = assertSafeUploadPath(`uploads/round_${roundId}`);
       try {
@@ -113,6 +125,10 @@ export function createMemoryPhotoStore() {
       const bytes = files.get(clean);
       if (!bytes) return null;
       return new Blob([bytes], { type: 'image/jpeg' });
+    },
+    async deletePhoto(relPath) {
+      const clean = assertSafeUploadPath(relPath);
+      files.delete(clean);
     },
     async deleteRoundDir(roundId) {
       const prefix = `uploads/round_${roundId}/`;

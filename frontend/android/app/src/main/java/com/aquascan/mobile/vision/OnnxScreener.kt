@@ -12,6 +12,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.FloatBuffer
+import java.security.MessageDigest
 import kotlin.math.max
 import kotlin.math.min
 
@@ -240,19 +241,23 @@ internal class OnnxScreener(private val context: Context) : Closeable {
 
     private fun extractModelAsset(context: Context): File {
         val outFile = File(context.filesDir, VisionConstants.MODEL_ASSET_PATH)
+        val hashFile = File(outFile.parentFile, "${outFile.name}.sha256")
         val parent = outFile.parentFile
         if (parent != null && !parent.exists()) parent.mkdirs()
 
+        val assetHash = computeAssetSha256(context, VisionConstants.MODEL_ASSET_PATH)
         val expectedSize = try {
             context.assets.openFd(VisionConstants.MODEL_ASSET_PATH).use { it.length }
         } catch (_: Throwable) {
             -1L
         }
-        if (outFile.isFile && (expectedSize <= 0L || outFile.length() == expectedSize)) {
+        val cachedHash = if (hashFile.isFile) hashFile.readText(Charsets.UTF_8).trim() else ""
+        if (outFile.isFile && cachedHash == assetHash && (expectedSize <= 0L || outFile.length() == expectedSize)) {
             return outFile
         }
 
         val tmpFile = File(outFile.parentFile, "${outFile.name}.tmp")
+        val tmpHashFile = File(outFile.parentFile, "${hashFile.name}.tmp")
         context.assets.open(VisionConstants.MODEL_ASSET_PATH).use { input ->
             FileOutputStream(tmpFile).use { output ->
                 input.copyTo(output, bufferSize = 64 * 1024)
@@ -263,7 +268,26 @@ internal class OnnxScreener(private val context: Context) : Closeable {
             tmpFile.delete()
             throw IllegalStateException("Failed to finalize extracted ONNX model file.")
         }
+        tmpHashFile.writeText(assetHash, Charsets.UTF_8)
+        if (hashFile.exists()) hashFile.delete()
+        if (!tmpHashFile.renameTo(hashFile)) {
+            tmpHashFile.delete()
+            hashFile.writeText(assetHash, Charsets.UTF_8)
+        }
         return outFile
+    }
+
+    private fun computeAssetSha256(context: Context, assetPath: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(64 * 1024)
+        context.assets.open(assetPath).use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     override fun close() {

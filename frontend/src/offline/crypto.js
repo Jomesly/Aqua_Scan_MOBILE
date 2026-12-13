@@ -19,7 +19,7 @@ function toHex(bytes) {
   return out;
 }
 
-function timingSafeEqualHex(a, b) {
+export function timingSafeEqualHex(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
   const len = Math.max(a.length, b.length);
   let diff = a.length ^ b.length;
@@ -29,6 +29,21 @@ function timingSafeEqualHex(a, b) {
     diff |= ca ^ cb;
   }
   return diff === 0;
+}
+
+export function generateSessionToken() {
+  const bytes = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(bytes);
+  return toHex(bytes);
+}
+
+export async function sha256Hex(value) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error('WebCrypto SubtleCrypto is required for session hashing.');
+  }
+  const digest = await subtle.digest('SHA-256', encoder.encode(String(value)));
+  return toHex(new Uint8Array(digest));
 }
 
 async function deriveHex(password, saltHex, iterations) {
