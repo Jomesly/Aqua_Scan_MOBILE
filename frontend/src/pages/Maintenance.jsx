@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  ChevronLeft, ChevronRight, Database, Download, FileText, FlaskConical, RotateCcw, Save, Scale,
+  ChevronLeft, ChevronRight, Database, Download, FileText, FlaskConical, RefreshCw, RotateCcw, Save, Scale,
   SlidersHorizontal, Upload,
 } from 'lucide-react';
 import { Button, Card, Disclosure, Field, LoadError, Loading, Notice, Segmented, useToast } from '../components/ui';
 import { ApiLink } from '../components/ApiMedia';
 import { ProvisionalTag } from '../components/Status';
+import { useAppUpdates } from '../components/UpdatePrompt';
 import { api, useResource } from '../lib/api';
 import { fmtDateTime, fmtNum } from '../lib/format';
 
@@ -15,6 +16,7 @@ const SECTIONS = [
   { key: 'weight', label: 'Weight model', hint: 'Length–weight curve and fitting', icon: Scale },
   { key: 'backup', label: 'Backup & restore', hint: 'Download or restore all records and photos', icon: Database },
   { key: 'content', label: 'Help pages', hint: 'Edit the FAQs and About Us pages', icon: FileText },
+  { key: 'updates', label: 'App updates', hint: 'Installed version and check for updates', icon: RefreshCw },
 ];
 
 function useAction() {
@@ -210,7 +212,50 @@ function ContentEditor() {
   );
 }
 
-const PANELS = { cutoffs: Cutoffs, weight: WeightModel, backup: Backup, content: ContentEditor };
+// ---------------------------------------------------------------- app updates
+const UPDATE_MESSAGES = {
+  none: { kind: 'success', text: 'You’re up to date.' },
+  ota: { kind: 'info', text: 'An update is available.' },
+  native: { kind: 'info', text: 'A new app version is available.' },
+  offline: { kind: 'warn', text: 'You’re offline. Connect to the internet and try again. Everything else keeps working offline.' },
+  error: { kind: 'warn', text: 'Couldn’t check for updates right now. Try again later.' },
+  unsupported: { kind: 'info', text: 'Updates are delivered to the Android app. This web version is always current.' },
+};
+
+function AppUpdates() {
+  const updates = useAppUpdates();
+  const [installed, setInstalled] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const [message, setMessage] = useState(null);
+  useEffect(() => {
+    let live = true;
+    updates?.installedInfo().then((info) => { if (live) setInstalled(info); });
+    return () => { live = false; };
+  }, [updates]);
+  const check = async () => {
+    setChecking(true);
+    setMessage(null);
+    try {
+      const result = await updates.checkNow();
+      setMessage(UPDATE_MESSAGES[result.status] || UPDATE_MESSAGES.error);
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <Card title="App updates" icon={RefreshCw} className="stack-card">
+      <p>
+        Installed version: <strong>{installed ? `v${installed.version}` : '…'}</strong>
+        {installed?.build ? ` (build ${installed.build})` : ''}
+      </p>
+      <p className="subtle">Updates come from the Aqua Scan releases on GitHub. Checking needs an internet connection; screening and records work offline.</p>
+      <div><Button className="primary" icon={RefreshCw} busy={checking} disabled={!updates} onClick={check}>Check for updates</Button></div>
+      {message && <Notice kind={message.kind} role="status">{message.text}</Notice>}
+    </Card>
+  );
+}
+
+const PANELS = { cutoffs: Cutoffs, weight: WeightModel, backup: Backup, content: ContentEditor, updates: AppUpdates };
 
 export default function Maintenance() {
   const [params] = useSearchParams();

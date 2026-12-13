@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { ActionMenu, Loading } from './ui';
+import { UpdateProvider } from './UpdatePrompt';
 
 /** Brand mark: a Nile tilapia (spiny back fin, barred tail) inside a gold ring that fills toward harvest size. */
 export function FishMark({ size = 34 }) {
@@ -156,7 +157,9 @@ export default function Shell() {
             <AccountMenu user={user} demo={Boolean(system?.demo)} logout={logout} />
           </header>
           <main id="main" className="content" tabIndex={-1}>
-            <Outlet />
+            <UpdateProvider>
+              <Outlet />
+            </UpdateProvider>
           </main>
         </div>
 

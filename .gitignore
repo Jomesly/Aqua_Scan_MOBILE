@@ -38,3 +38,9 @@ Thumbs.db
 # Model weights: only the team's screening model is committed
 backend/models/*.pt
 !backend/models/yolov8s_best.pt
+
+# Mobile release output (bundles, APKs, version.json) and signing material
+frontend/release/
+*.jks
+*.keystore
+keystore.properties

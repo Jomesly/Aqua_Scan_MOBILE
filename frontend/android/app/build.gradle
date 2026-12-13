@@ -7,14 +7,33 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// Single source of truth for the app version: frontend/package.json
+// ("version" -> versionName, "aquascan.versionCode" -> versionCode).
+def appPackageJson = new groovy.json.JsonSlurper().parse(file('../../package.json'))
+def appVersionName = appPackageJson.version as String
+def appVersionCode = (appPackageJson.aquascan?.versionCode ?: 0) as int
+if (!(appVersionName ==~ /^\d+\.\d+\.\d+$/) || appVersionCode < 1) {
+    throw new GradleException("frontend/package.json needs a semver \"version\" and a positive \"aquascan.versionCode\".")
+}
+
+// Release signing: credentials live in the gitignored android/keystore.properties, which
+// points at a keystore kept outside the repository (see docs/RELEASING.md).
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+def hasReleaseSigning = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].every { keystoreProps.getProperty(it) } &&
+        file(keystoreProps.getProperty('storeFile')).exists()
+
 android {
     namespace = "com.aquascan.mobile"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.aquascan.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // Default to arm64-v8a (~115 MB) for physical phones; pass -PuniversalApk=true for x86/emulator builds.
         if (!project.hasProperty('universalApk') || !project.property('universalApk').toString().toBoolean()) {
@@ -29,8 +48,21 @@ android {
             noCompress 'onnx'
         }
     }
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(keystoreProps.getProperty('storeFile'))
+                storePassword keystoreProps.getProperty('storePassword')
+                keyAlias keystoreProps.getProperty('keyAlias')
+                keyPassword keystoreProps.getProperty('keyPassword')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -52,6 +84,16 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
+
+// Never produce an unsigned or debug-signed release: fail fast with a clear message instead.
+gradle.taskGraph.whenReady { graph ->
+    def wantsRelease = graph.allTasks.any { it.project == project && it.name ==~ /^(assemble|bundle|package|install)Release$/ }
+    if (wantsRelease && !hasReleaseSigning) {
+        throw new GradleException(
+            "Release signing is not configured: create frontend/android/keystore.properties " +
+            "(storeFile, storePassword, keyAlias, keyPassword) pointing at the release keystore. See docs/RELEASING.md.")
+    }
+}
 
 try {
     def servicesJSON = file('google-services.json')

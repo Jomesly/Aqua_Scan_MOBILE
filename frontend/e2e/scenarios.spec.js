@@ -110,7 +110,7 @@ test('scan setup keeps Start round above closed optional details', async ({ app 
 test('settings lists its sections and the Help pages back link returns to the list', async ({ app }) => {
   const index = app.getByRole('navigation', { name: 'Settings sections' });
   await openRoute(app, '/settings', index);
-  const labels = ['Cutoffs', 'Weight model', 'Backup & restore', 'Help pages', 'Results & accuracy'];
+  const labels = ['Cutoffs', 'Weight model', 'Backup & restore', 'Help pages', 'App updates', 'Results & accuracy'];
   await expect(index.getByRole('listitem')).toHaveCount(labels.length);
   for (const label of labels) await expect(index.getByRole('link', { name: label })).toBeVisible();
 

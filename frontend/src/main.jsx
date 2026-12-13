@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom';
 import '@fontsource-variable/geist';
@@ -8,6 +8,7 @@ import Shell from './components/Shell';
 import { ToastProvider } from './components/ui';
 import { AuthProvider } from './lib/auth';
 import { initAndroidBackButton } from './lib/mobile';
+import { notifyAppReady } from './lib/appUpdater';
 import Login from './pages/Login';
 import Landing from './pages/Landing';
 import Dashboard from './pages/Dashboard';
@@ -47,11 +48,19 @@ const router = createBrowserRouter([
 
 initAndroidBackButton(router);
 
+// Confirms this web bundle booted, after React's first commit (so a bundle whose first render
+// crashes is never acknowledged); otherwise the OTA updater rolls back to the last good one.
+function AppReady() {
+  useEffect(() => { notifyAppReady(); }, []);
+  return null;
+}
+
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <AuthProvider>
       <ToastProvider>
         <RouterProvider router={router} />
+        <AppReady />
       </ToastProvider>
     </AuthProvider>
   </React.StrictMode>,
