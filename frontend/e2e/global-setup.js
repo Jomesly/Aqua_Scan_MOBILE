@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { apiJSON, demoPhoto, demoPort, demoURL, loginDemo } from './fixtures.js';
+import { apiJSON, demoPhotos, demoPort, demoURL, loginDemo } from './fixtures.js';
 
 const run = promisify(execFile);
 const frontend = fileURLToPath(new URL('..', import.meta.url));
@@ -24,7 +24,7 @@ const vite = join(frontend, 'node_modules', 'vite', 'bin', 'vite.js');
 
 async function buildBaseline(temp) {
   const archive = join(temp, 'frontend.tar');
-  await run('git', ['archive', '--output', archive, 'HEAD', 'frontend'], { cwd: repo });
+  await run('git', ['archive', '--output', archive, '55a0a16', 'frontend'], { cwd: repo });
   await run(tarBin, ['-xf', archive, '-C', temp]);
   const baseline = join(temp, 'frontend');
   await symlink(join(frontend, 'node_modules'), join(baseline, 'node_modules'), 'junction');
@@ -88,10 +88,10 @@ async function seedDraft() {
   const api = await request.newContext({ baseURL: demoURL });
   try {
     await loginDemo(api);
-    const { id } = await apiJSON(api, 'post', '/rounds', { data: { pond_id: 1, board_mode: true } });
+    const { id } = await apiJSON(api, 'post', '/rounds', { data: { pond_id: 1 } });
     const fish = await apiJSON(api, 'post', `/rounds/${id}/fish`, { data: {} });
     await apiJSON(api, 'post', `/fish/${fish.id}/photos/A`, {
-      multipart: { file: { name: 'fish1-skin-erosion-sideA.jpg', mimeType: 'image/jpeg', buffer: await readFile(demoPhoto) } },
+      multipart: { file: { name: 'fish1-skin-erosion-sideA.jpg', mimeType: 'image/jpeg', buffer: await readFile(demoPhotos.A) } },
     });
 
     const preferred = await api.get('/api/rounds/5');

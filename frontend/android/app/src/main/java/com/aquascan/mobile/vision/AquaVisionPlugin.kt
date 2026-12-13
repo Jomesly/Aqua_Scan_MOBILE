@@ -14,7 +14,7 @@ import java.util.concurrent.RejectedExecutionException
  *
  * Methods:
  *   - getModelInfo() -> { name, available, error, classes }
- *   - processPhoto({ photoPath, annotatedPath, boardMode, boardWidthCm, boardHeightCm, detConf })
+ *   - processPhoto({ photoPath, annotatedPath, detConf }) — direct screening; legacy board options are ignored
  */
 @CapacitorPlugin(name = "AquaVision")
 class AquaVisionPlugin : Plugin() {
@@ -97,19 +97,8 @@ class AquaVisionPlugin : Plugin() {
 
         val rawPhotoPath = call.getString("photoPath")
         val rawAnnotatedPath = call.getString("annotatedPath")
-        val boardMode = call.getBoolean("boardMode") ?: true
-        val boardWidthCm = call.getDouble("boardWidthCm") ?: VisionConstants.DEFAULT_BOARD_WIDTH_CM
-        val boardHeightCm = call.getDouble("boardHeightCm") ?: VisionConstants.DEFAULT_BOARD_HEIGHT_CM
         val detConf = call.getDouble("detConf") ?: VisionConstants.DEFAULT_DET_CONF
 
-        if (!boardWidthCm.isFinite() || boardWidthCm <= 0.0 || boardWidthCm > VisionConstants.MAX_BOARD_CM) {
-            call.reject("boardWidthCm must be a finite number in (0, ${VisionConstants.MAX_BOARD_CM}].")
-            return
-        }
-        if (!boardHeightCm.isFinite() || boardHeightCm <= 0.0 || boardHeightCm > VisionConstants.MAX_BOARD_CM) {
-            call.reject("boardHeightCm must be a finite number in (0, ${VisionConstants.MAX_BOARD_CM}].")
-            return
-        }
         if (!detConf.isFinite() || detConf <= 0.0 || detConf > 1.0) {
             call.reject("detConf must be a finite number in (0, 1].")
             return
@@ -130,9 +119,6 @@ class AquaVisionPlugin : Plugin() {
                     val result = VisionPipeline.processPhoto(
                         photoFile = photoFile,
                         annotatedFile = annotatedFile,
-                        boardMode = boardMode,
-                        boardWidthCm = boardWidthCm,
-                        boardHeightCm = boardHeightCm,
                         detConf = detConf,
                         screener = activeScreener,
                     )

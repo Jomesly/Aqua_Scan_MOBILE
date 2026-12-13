@@ -2,7 +2,6 @@
  * Single source of truth for rule cutoffs — JS port of backend/tilapiers/rules/thresholds.py.
  */
 
-import { MAX_BOARD_CM } from '../../lib/visionPostProcess.js';
 
 export const DEFAULT_THRESHOLDS = Object.freeze({
   // Disease screening / Health status
@@ -28,10 +27,6 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   lw_a: 0.0141,
   lw_b: 3.0,
   weight_fit_min_fish: 10,
-
-  // Sampling board (inner rectangle between marker corners)
-  board_width_cm: 32.0,
-  board_height_cm: 20.0,
 });
 
 export const INT_FIELDS = new Set(['growth_poly_min_rounds', 'weight_fit_min_fish']);
@@ -56,8 +51,6 @@ export const POSITIVE = Object.freeze([
   'culture_days_max',
   'lw_a',
   'lw_b',
-  'board_width_cm',
-  'board_height_cm',
 ]);
 
 export const MIN_INT = Object.freeze({
@@ -86,7 +79,6 @@ export const GROUPS = Object.freeze({
     'growth_poly_min_rounds',
   ],
   weight: ['lw_a', 'lw_b', 'weight_fit_min_fish'],
-  board: ['board_width_cm', 'board_height_cm'],
 });
 
 export const LABELS = Object.freeze({
@@ -108,8 +100,6 @@ export const LABELS = Object.freeze({
   lw_a: 'Provisional length-weight a',
   lw_b: 'Provisional length-weight b',
   weight_fit_min_fish: 'Fish needed to fit the weight model',
-  board_width_cm: 'Board inner width (cm)',
-  board_height_cm: 'Board inner height (cm)',
 });
 
 /**
@@ -146,8 +136,7 @@ export function createThresholds(data = {}) {
 }
 
 /**
- * Validate threshold invariants matching `Services.update_thresholds()` in Python,
- * plus the native safe upper bound on board dimensions (`MAX_BOARD_CM`).
+ * Validate threshold invariants matching `Services.update_thresholds()` in Python.
  * Returns an error message string if invalid, or `null` if valid.
  */
 export function validateThresholds(t) {
@@ -177,12 +166,6 @@ export function validateThresholds(t) {
   }
   if (t.pond_watch_share > t.pond_refer_share) {
     return 'The pond Watch share cannot be above the pond Refer share.';
-  }
-  if (Math.min(t.board_width_cm, t.board_height_cm) <= 0) {
-    return 'Board size must be positive.';
-  }
-  if (t.board_width_cm > MAX_BOARD_CM || t.board_height_cm > MAX_BOARD_CM) {
-    return `Board size cannot exceed ${MAX_BOARD_CM} cm.`;
   }
   return null;
 }

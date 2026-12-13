@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MAX_BOARD_CM } from '../../lib/visionPostProcess.js';
 import { agreement, errorStats, referRecall } from './evaluation.js';
 import { growthTrend, readiness, sgr, sizeStats } from './harvest.js';
 import { conditionFactor, fishStatus, mergeSides, pondStatus } from './health.js';
@@ -14,14 +13,13 @@ test('createThresholds returns independent defaults and applies recognized numer
     target_weight_g: 300, approaching_share: 0.5, ready_share: 0.8,
     max_cv: 0.25, min_sgr: 0.5, culture_days_min: 120, culture_days_max: 180,
     growth_poly_min_rounds: 5, lw_a: 0.0141, lw_b: 3, weight_fit_min_fish: 10,
-    board_width_cm: 32, board_height_cm: 20,
   };
   const result = createThresholds();
   assert.deepEqual(result, defaults);
   result.det_conf = 0;
   assert.deepEqual(createThresholds({
     referral_conf: '0.65', growth_poly_min_rounds: '6', weight_fit_min_fish: 12,
-    target_weight_g: '', board_width_cm: null, board_height_cm: undefined, unknown: 'ignored',
+    target_weight_g: '', board_width_cm: -10, board_height_cm: 'legacy', unknown: 'ignored',
   }), { ...defaults, referral_conf: 0.65, growth_poly_min_rounds: 6, weight_fit_min_fish: 12 });
 });
 
@@ -41,7 +39,6 @@ test('validateThresholds enforces cutoff bounds and ordering', () => {
     ...defaults, det_conf: 0, referral_conf: 1, culture_days_min: 180,
     approaching_share: 0.8, pond_watch_share: 0.3,
     growth_poly_min_rounds: 3, weight_fit_min_fish: 3,
-    board_width_cm: MAX_BOARD_CM, board_height_cm: MAX_BOARD_CM,
   }), null);
 
   for (const [overrides, error] of [
@@ -59,8 +56,6 @@ test('validateThresholds enforces cutoff bounds and ordering', () => {
     [{ culture_days_min: 181 }, /culture period/],
     [{ approaching_share: 0.81 }, /Approaching share/],
     [{ pond_watch_share: 0.31 }, /pond Watch share/],
-    [{ board_width_cm: MAX_BOARD_CM + 0.01 }, /Board size cannot exceed/],
-    [{ board_height_cm: MAX_BOARD_CM + 0.01 }, /Board size cannot exceed/],
   ]) {
     assert.match(validateThresholds({ ...defaults, ...overrides }) ?? '', error, JSON.stringify(overrides));
   }
@@ -80,10 +75,10 @@ test('fishStatus distinguishes screening, low confidence, out-of-range K, and re
     ['Healthy', 0.95, 2, 'Normal', /No visible defect/],
     ['Healthy', 0.95, 0.89, 'Watch', /outside the accepted range/],
     ['Healthy', 0.95, 2.01, 'Watch', /outside the accepted range/],
-    ['Healthy', 0.95, null, 'Normal', /K not measured/],
+    ['Healthy', 0.95, null, 'Normal', /K not measured \(enter the scale weight and ruler length\)/],
     ['Skin erosion', 0.69, 1.4, 'Watch', /below the referral cutoff/],
-    ['Skin erosion', 0.7, 1.4, 'Refer to technician', /referral cutoff 70%/],
-    ['Red sores', 0.8, 0.8, 'Refer to technician', /outside the accepted range/],
+    ['Skin erosion', 0.7, 1.4, 'Needs action', /referral cutoff 70%.*Set the fish apart and check it closely/],
+    ['Red sores', 0.8, 0.8, 'Needs action', /outside the accepted range/],
     [null, null, null, 'Not screened', /No fish detected/],
   ]) {
     const { status, reasons } = fishStatus(cls, confidence, k, thresholds);
@@ -100,8 +95,8 @@ test('pondStatus uses screened fish at the share cutoffs and refers for any refe
     [[...normal(6), ...unscreened], 'Insufficient data', 6, null, 0, 0.6667],
     [[...normal(7), ...unscreened], 'Normal', 7, 0, 0, 0.7],
     [['Watch', ...normal(9), ...unscreened], 'Watch', 10, 0.1, 0, 0.7692],
-    [['Watch', 'Watch', 'Watch', ...normal(7)], 'Refer to technician', 10, 0.3, 0, 1],
-    [['Refer to technician', ...normal(10)], 'Refer to technician', 11, 0.0909, 1, 1],
+    [['Watch', 'Watch', 'Watch', ...normal(7)], 'Needs action', 10, 0.3, 0, 1],
+    [['Needs action', ...normal(10)], 'Needs action', 11, 0.0909, 1, 1],
   ]) {
     assert.deepEqual(pondStatus(statuses), {
       status, n, watch_share: watchShare, refer_count: referCount, screened_share: screenedShare,
@@ -237,8 +232,8 @@ test('readiness combines size, uniformity, growth, K, culture days, and pond hea
   }
 });
 
-test('agreement reports a system-by-technician confusion matrix and linear-weighted kappa', () => {
-  const labels = ['Normal', 'Watch', 'Refer to technician'];
+test('agreement reports a system-by-verified-status confusion matrix and linear-weighted kappa', () => {
+  const labels = ['Normal', 'Watch', 'Needs action'];
   const [normal, watch, refer] = labels;
   const pairs = [
     [normal, normal], [normal, normal], [normal, watch], [watch, watch],
@@ -253,8 +248,8 @@ test('agreement reports a system-by-technician confusion matrix and linear-weigh
   });
 });
 
-test('referRecall measures hits among technician referrals', () => {
-  const refer = 'Refer to technician';
+test('referRecall measures hits among verified Needs action labels', () => {
+  const refer = 'Needs action';
   assert.equal(referRecall([[refer, refer], ['Watch', refer], [refer, 'Normal']]), 0.5);
   assert.equal(referRecall([[refer, 'Normal']]), null);
 });

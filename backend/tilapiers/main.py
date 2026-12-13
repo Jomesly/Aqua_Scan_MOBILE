@@ -27,12 +27,12 @@ def create_app(settings=None, screener=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        from .vision.screening import Screener, load_seg
+        from .vision.screening import Screener
 
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         settings.uploads_dir.mkdir(parents=True, exist_ok=True)
         db = Database(settings.db_path)
-        services = Services(db, settings, screener or Screener(settings.yolo_weights), load_seg(settings.seg_weights))
+        services = Services(db, settings, screener or Screener(settings.yolo_weights))
         from .seed import seed_base
 
         seed_base(services, demo=settings.demo)

@@ -5,7 +5,6 @@ import {
   createAquaVision,
   normalizeProcessPhotoOptions,
 } from './aquaVision.js';
-import { MAX_BOARD_CM } from './visionPostProcess.js';
 
 const paths = {
   photoPath: '/cache/photo.jpg',
@@ -19,9 +18,6 @@ const paddedPaths = {
 test('normalizeProcessPhotoOptions trims paths and supplies defaults', () => {
   assert.deepEqual(normalizeProcessPhotoOptions(paddedPaths), {
     ...paths,
-    boardMode: true,
-    boardWidthCm: 32,
-    boardHeightCm: 20,
     detConf: 0.25,
   });
 });
@@ -41,39 +37,19 @@ test('normalizeProcessPhotoOptions rejects missing, blank and NUL-containing pat
   }
 });
 
-test('normalizeProcessPhotoOptions rejects invalid board dimensions and confidence', () => {
-  for (const key of ['boardWidthCm', 'boardHeightCm', 'detConf']) {
-    for (const value of [0, -1, NaN]) {
-      assert.throws(() => normalizeProcessPhotoOptions({ ...paths, [key]: value }), {
-        name: 'RangeError',
-        message: new RegExp(key),
-      }, `${key} = ${value}`);
-    }
+test('normalizeProcessPhotoOptions rejects invalid detection confidence', () => {
+  for (const detConf of [0, -1, NaN, 1.01, Infinity]) {
+    assert.throws(() => normalizeProcessPhotoOptions({ ...paths, detConf }), {
+      name: 'RangeError',
+      message: /detConf/,
+    });
   }
-  assert.throws(() => normalizeProcessPhotoOptions({ ...paths, detConf: 1.01 }), {
-    name: 'RangeError',
-    message: /detConf/,
-  });
 });
 
-test('normalizeProcessPhotoOptions accepts both board dimensions at the maximum', () => {
-  const options = normalizeProcessPhotoOptions({
-    ...paths,
-    boardWidthCm: MAX_BOARD_CM,
-    boardHeightCm: MAX_BOARD_CM,
-  });
-
-  assert.equal(options.boardWidthCm, MAX_BOARD_CM);
-  assert.equal(options.boardHeightCm, MAX_BOARD_CM);
-});
-
-test('normalizeProcessPhotoOptions rejects board dimensions above the maximum or infinite', () => {
-  for (const key of ['boardWidthCm', 'boardHeightCm']) {
-    for (const value of [MAX_BOARD_CM + 1, Infinity]) {
-      assert.throws(() => normalizeProcessPhotoOptions({ ...paths, [key]: value }),
-        RangeError, `${key} = ${value}`);
-    }
-  }
+test('normalizeProcessPhotoOptions drops legacy board options without validating them', () => {
+  assert.deepEqual(normalizeProcessPhotoOptions({
+    ...paddedPaths, boardMode: true, boardWidthCm: -1, boardHeightCm: 'invalid', detConf: '0.6',
+  }), { ...paths, detConf: 0.6 });
 });
 
 test('createAquaVision reports web unavailability and validates options before rejecting processing', async () => {
@@ -109,9 +85,6 @@ test('createAquaVision delegates native calls and returns the exact plugin resul
       processPhoto: async (options) => {
         assert.deepEqual(options, {
           ...paths,
-          boardMode: false,
-          boardWidthCm: 35.5,
-          boardHeightCm: 21,
           detConf: 1,
         });
         return result;

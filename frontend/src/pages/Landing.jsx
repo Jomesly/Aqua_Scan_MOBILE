@@ -15,25 +15,25 @@ const PROOF = [
 const STEPS = [
   {
     icon: Camera,
-    title: 'Photograph each fish on the board',
-    body: 'Lay each sampled fish on the printed measuring board and take a photo of both sides with your phone. The four corner markers give every photo its scale.',
+    title: 'Photograph each sampled fish',
+    body: 'Lay each sampled fish on a plain surface and take a photo of both sides with your phone. No printed board or markers needed.',
   },
   {
     icon: Ruler,
     title: 'Tilapiers screens and measures',
-    body: 'A YOLOv8 model flags visible skin erosion and red sores. Length and body area come from the board, and a length–weight regression turns them into grams.',
+    body: 'A YOLOv8 model flags visible skin erosion and red sores. Enter each fish’s scale weight and ruler length for its size and condition factor K.',
   },
   {
     icon: CheckCircle2,
     title: 'See immediate results and export',
-    body: 'Each fish shows its defect flag, confidence, health status, and estimated weight right away. Complete the round for pond Health, Harvest readiness, and CSV export.',
+    body: 'Each fish shows its defect flag, confidence, health status, and weight right away. Complete the round for pond Health, Harvest readiness, and CSV export.',
   },
 ];
 
 const SCAN_OUTCOMES = [
   'Annotated photo with visible-defect boxes and confidence score',
-  'Fish health status (Normal, Watch, or Refer to technician) right below the photo',
-  'Length, body area, estimated weight, and condition factor K when board mode is on',
+  'Fish health status (Normal, Watch, or Needs action) right below the photo',
+  'Length, weight, and condition factor K from your ruler and scale readings',
   'One-tap round CSV export plus optional verified checks for accuracy tracking',
 ];
 
@@ -119,7 +119,7 @@ export default function Landing() {
               <span className="lp-eyebrow"><span className="lp-dot-live" />For Nile tilapia grow-out ponds</span>
               <h1>Know which fish are sick, how heavy they are, and when to harvest.</h1>
               <p className="lp-lede">
-                Photograph 20 fish on a measuring board. Tilapiers flags visible skin defects, estimates each
+                Photograph 20 fish with your phone. Tilapiers flags visible skin defects, tracks each
                 fish’s weight, and tells you whether the pond is ready to harvest, round after round.
               </p>
               <div className="lp-cta">
@@ -128,7 +128,7 @@ export default function Landing() {
               </div>
               <p className="lp-trust">
                 <ShieldCheck size={16} aria-hidden="true" />
-                Built with BFAR technicians. Runs in the browser of the phone you already carry to the pond.
+                Built with BFAR. Runs in the browser of the phone you already carry to the pond.
               </p>
             </div>
             <HeroPreview />
@@ -169,7 +169,7 @@ export default function Landing() {
           <div className="lp-container">
             <div className="lp-head">
               <span className="lp-kicker">Features</span>
-              <h2>The numbers a pond manager asks for, from a phone photo.</h2>
+              <h2>The numbers a pond manager asks for, from a photo and a scale.</h2>
             </div>
             <div className="lp-bento">
               <article className="lp-tile lp-tile-photo">
@@ -180,16 +180,16 @@ export default function Landing() {
                     health status. It screens; it does not diagnose.</p>
                 </div>
                 <figure className="lp-tile-img">
-                  <img src="/landing/fish-healthy.jpg" alt="A healthy Nile tilapia on a white board, screened as Healthy" width="640" height="640" />
+                  <img src="/landing/fish-healthy.jpg" alt="A healthy Nile tilapia on a white surface, screened as Healthy" width="640" height="640" />
                   <figcaption className="badge tone-good"><ShieldCheck size={14} aria-hidden="true" />Healthy · 94%</figcaption>
                 </figure>
               </article>
 
               <article className="lp-tile">
                 <Scale size={20} aria-hidden="true" />
-                <h3>Weight without a scale</h3>
-                <p>Length and body area from the board feed a regression fitted on your own weighed fish.</p>
-                <div className="lp-mini-stat"><strong>329 g</strong><span>estimated · 28.5 cm</span></div>
+                <h3>Weight and condition</h3>
+                <p>Scale weight and ruler length give each fish its condition factor K and the pond its biomass.</p>
+                <div className="lp-mini-stat"><strong>329 g</strong><span>weighed · 28.5 cm</span></div>
               </article>
 
               <article className="lp-tile">
@@ -240,7 +240,7 @@ export default function Landing() {
                 <h3>From camera shutter to fish readout in one screen</h3>
                 <p>
                   Log in once, pick a pond, and photograph each fish. Failed photos explain why to retake on the spot;
-                  accepted photos display the screening badge, health status, and board measurements right away.
+                  accepted photos display the screening badge, health status, and your measurements right away.
                 </p>
               </div>
               <ul className="lp-checks">

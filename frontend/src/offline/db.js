@@ -6,7 +6,7 @@
  */
 
 import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite';
-import { ALLOWED_TABLES, migrateSchema, SCHEMA_STATEMENTS } from './schema.js';
+import { ALLOWED_TABLES, migrateLegacy, migrateSchema, SCHEMA_STATEMENTS } from './schema.js';
 
 const COLUMN_RE = /^[a-z_][a-z0-9_]*$/;
 const NO_CREATED_AT_TABLES = new Set(['settings', 'content', 'threshold_history']);
@@ -39,6 +39,7 @@ export class OfflineDatabase {
       await this.adapter.exec(stmt);
     }
     await migrateSchema(this);
+    await migrateLegacy(this);
   }
 
   async transaction(statements) {

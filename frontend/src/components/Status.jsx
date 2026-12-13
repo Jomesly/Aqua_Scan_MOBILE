@@ -1,12 +1,13 @@
 import {
   CheckCircle2, CircleDashed, Clock, Database, Eye, FlaskConical, HelpCircle, ShieldAlert, ShieldCheck,
-  Stethoscope, TrendingUp, Droplet, Eraser,
+  OctagonAlert, TrendingUp, Droplet, Eraser,
 } from 'lucide-react';
+import { NEEDS_ACTION, normalizeHealth } from '../lib/labels';
 
 const HEALTH = {
   Normal: { tone: 'good', Icon: ShieldCheck },
   Watch: { tone: 'moderate', Icon: Eye },
-  'Refer to technician': { tone: 'critical', Icon: Stethoscope },
+  [NEEDS_ACTION]: { tone: 'critical', Icon: OctagonAlert },
   'Not screened': { tone: 'unknown', Icon: CircleDashed },
   'Insufficient data': { tone: 'unknown', Icon: HelpCircle, label: 'No data' },
 };
@@ -39,7 +40,7 @@ function Badge({ map, value, size, prefix, suffix }) {
   );
 }
 
-export const HealthBadge = (p) => <Badge map={HEALTH} prefix="Health" {...p} />;
+export const HealthBadge = ({ value, ...p }) => <Badge map={HEALTH} prefix="Health" value={normalizeHealth(value)} {...p} />;
 export const ReadinessBadge = (p) => <Badge map={READINESS} prefix="Harvest readiness" {...p} />;
 
 export function ClassBadge({ cls, conf, size }) {
@@ -56,5 +57,5 @@ export function ProvisionalTag({ children = 'Provisional' }) {
   return <span className="tag warn"><FlaskConical size={12} aria-hidden="true" />{children}</span>;
 }
 
-export const healthTone = (s) => (HEALTH[s] || HEALTH['Insufficient data']).tone;
+export const healthTone = (s) => (HEALTH[normalizeHealth(s)] || HEALTH['Insufficient data']).tone;
 export const readinessTone = (s) => (READINESS[s] || READINESS['Insufficient data']).tone;

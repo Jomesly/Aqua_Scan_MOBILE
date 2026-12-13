@@ -74,6 +74,11 @@ function roundTo(value, decimals) {
   return Math.round(value * factor) / factor;
 }
 
+/** The first value that is set: a manual measurement wins over a photo estimate. */
+function firstSet(...values) {
+  return values.find((v) => v !== null && v !== undefined) ?? null;
+}
+
 function todayIso() {
   return new Date().toISOString().slice(0, 10);
 }
@@ -407,8 +412,9 @@ export function createLocalApi({
     const wModel = model || (await activeWeightModel());
     const f = await db.one('SELECT * FROM fish WHERE id = ?', [fishId]);
     if (!f) return;
+    // Photo length/area exist only on rounds from the sampling-board era; new rounds are measured by hand.
     const w = predictWeight(wModel, f.length_cm, f.area_cm2);
-    const k = conditionFactor(w, f.length_cm);
+    const k = conditionFactor(firstSet(f.scale_weight_g, w), firstSet(f.ruler_length_cm, f.length_cm));
     const st = fishStatus(f.cls, f.conf, k, thresholds);
     await db.update('fish', fishId, {
       est_weight_g: w !== null ? roundTo(w, 1) : null,
@@ -481,7 +487,7 @@ export function createLocalApi({
     const fishRows = await db.all('SELECT * FROM fish WHERE round_id = ?', [roundId]);
     const pond = await getPond(r.pond_id);
     const h = pondStatus(fishRows.map((f) => f.status), t);
-    const weights = fishRows.map((f) => f.est_weight_g).filter((w) => w !== null && w !== undefined);
+    const weights = fishRows.map((f) => firstSet(f.scale_weight_g, f.est_weight_g)).filter((w) => w !== null);
     const ks = fishRows.map((f) => f.k).filter((k) => k !== null && k !== undefined);
     const meanK = ks.length > 0 ? roundTo(ks.reduce((a, b) => a + b, 0) / ks.length, 3) : null;
     const size = sizeStats(weights, t);
@@ -587,7 +593,7 @@ export function createLocalApi({
       sampled_at: sampledAt,
       days_of_culture: parsedDoc,
       fish_count_n: fishCountN,
-      board_mode: data?.board_mode === undefined ? 1 : (data.board_mode ? 1 : 0),
+      board_mode: 0, // no sampling board: every photo is screened directly
       capture_condition: data?.capture_condition ?? null,
       notes: data?.notes ?? null,
       created_by: username,
@@ -621,14 +627,7 @@ export function createLocalApi({
         values.fish_count_n = cnt;
       }
     }
-    if (Object.hasOwn(data || {}, 'board_mode')) {
-      values.board_mode = data.board_mode ? 1 : 0;
-    }
     await db.update('rounds', roundId, values);
-    if (Object.hasOwn(data || {}, 'board_mode')) {
-      const fishRows = await db.all('SELECT id FROM fish WHERE round_id = ?', [roundId]);
-      for (const f of fishRows) await reprocessFish(f.id);
-    }
     return getRound(roundId);
   }
 
@@ -720,6 +719,7 @@ export function createLocalApi({
       values[k] = v === '' ? null : v;
     }
     await db.update('fish', fishId, values);
+    if (f.source === 'real') await deriveFish(fishId); // weight, length and K come from these manual values
     return getFish(fishId);
   }
 
@@ -760,9 +760,6 @@ export function createLocalApi({
         result = await vision.processPhoto({
           photoPath: rawPath,
           annotatedPath,
-          boardMode: Boolean(r.board_mode),
-          boardWidthCm: t.board_width_cm,
-          boardHeightCm: t.board_height_cm,
           detConf: t.det_conf,
         });
       } catch (err) {
@@ -1138,7 +1135,6 @@ export function createLocalApi({
         offline: true,
         demo: true,
         screener: await getScreenerInfo(),
-        segmentation: 'classical (interim)',
         demo_accounts: DEMO_ACCOUNTS.map(({ username, password }) => ({ username, password })),
       };
     }

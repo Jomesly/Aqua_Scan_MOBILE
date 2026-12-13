@@ -7,7 +7,9 @@ import { DEFAULT_THRESHOLDS } from './thresholds.js';
 
 export const NORMAL = 'Normal';
 export const WATCH = 'Watch';
-export const REFER = 'Refer to technician';
+export const REFER = 'Needs action';
+/** Label stored by older versions; migrated on open (see schema.js `migrateLegacy`). */
+export const LEGACY_REFER = 'Refer to technician';
 export const UNSCREENED = 'Not screened';
 export const INSUFFICIENT = 'Insufficient data';
 
@@ -69,7 +71,7 @@ export function fishStatus(cls, conf, k, t = DEFAULT_THRESHOLDS) {
       status = REFER;
       reasons.push(
         `${seen} flagged at ${fmtPct0(conf)} confidence (referral cutoff ${fmtPct0(t.referral_conf)}). `
-        + 'Set the fish apart until the technician checks it.',
+        + 'Set the fish apart and check it closely.',
       );
     } else {
       status = WATCH;
@@ -81,7 +83,7 @@ export function fishStatus(cls, conf, k, t = DEFAULT_THRESHOLDS) {
   }
 
   if (k === null || k === undefined) {
-    reasons.push('K not measured (no scale or no weight).');
+    reasons.push('K not measured (enter the scale weight and ruler length).');
   } else if (k < t.k_min || k > t.k_max) {
     if (status === NORMAL) status = WATCH;
     reasons.push(`Condition factor K ${k.toFixed(2)} outside the accepted range ${fmtCompact(t.k_min)} to ${fmtCompact(t.k_max)}.`);

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  ChevronLeft, ChevronRight, Database, Download, FileText, FlaskConical, Printer, RotateCcw, Save, Scale, ScanLine,
+  ChevronLeft, ChevronRight, Database, Download, FileText, FlaskConical, RotateCcw, Save, Scale,
   SlidersHorizontal, Upload,
 } from 'lucide-react';
 import { Button, Card, Disclosure, Field, LoadError, Loading, Notice, Segmented, useToast } from '../components/ui';
-import { ApiImage, ApiLink } from '../components/ApiMedia';
+import { ApiLink } from '../components/ApiMedia';
 import { ProvisionalTag } from '../components/Status';
 import { api, useResource } from '../lib/api';
 import { fmtDateTime, fmtNum } from '../lib/format';
@@ -13,7 +13,6 @@ import { fmtDateTime, fmtNum } from '../lib/format';
 const SECTIONS = [
   { key: 'cutoffs', label: 'Cutoffs', hint: 'Health and harvest-readiness thresholds', icon: SlidersHorizontal },
   { key: 'weight', label: 'Weight model', hint: 'Length–weight curve and fitting', icon: Scale },
-  { key: 'board', label: 'Sampling board', hint: 'Printable board with corner markers', icon: ScanLine },
   { key: 'backup', label: 'Backup & restore', hint: 'Download or restore all records and photos', icon: Database },
   { key: 'content', label: 'Help pages', hint: 'Edit the FAQs and About Us pages', icon: FileText },
 ];
@@ -39,7 +38,6 @@ const GROUP_TITLES = {
   health: 'Disease screening and Health status',
   harvest: 'Harvest readiness',
   weight: 'Weight estimation',
-  board: 'Sampling board',
 };
 const PERCENT_KEYS = ['det_conf', 'referral_conf', 'pond_watch_share', 'pond_refer_share', 'min_screened_share', 'approaching_share', 'ready_share', 'max_cv'];
 
@@ -61,8 +59,8 @@ function Cutoffs() {
     <div className="stack">
       <Notice kind={data.confirmed ? 'success' : 'warn'}>
         {data.confirmed
-          ? 'These cutoffs are marked as confirmed with the BFAR technician.'
-          : <>These cutoffs are <strong>provisional</strong>. The study sets them with the BFAR technician from the first sampling rounds.</>}
+          ? 'These cutoffs are marked as confirmed with BFAR.'
+          : <>These cutoffs are <strong>provisional</strong>. The study sets them with BFAR from the first sampling rounds.</>}
         {' '}Changes apply to draft rounds immediately. Completed rounds keep the cutoffs they were assessed with.
       </Notice>
       {act.error && <Notice kind="error">{act.error}</Notice>}
@@ -81,7 +79,7 @@ function Cutoffs() {
       ))}
       <label className="toggle">
         <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-        These values were confirmed with the BFAR technician
+        These values were confirmed with BFAR
       </label>
       <div className="sticky-actions">
         <Button className="primary" icon={Save} busy={act.busy === 'save'} disabled={!changed} onClick={save}>Save cutoffs</Button>
@@ -96,7 +94,8 @@ function Cutoffs() {
                 {data.history.map((h) => (
                   <tr key={h.id}>
                     <td>{fmtDateTime(h.ts)}</td><td>{h.user}</td>
-                    <td className="small wrap-cell">{Object.entries(h.changes).map(([k, [a, b]]) => `${data.labels[k] || k}: ${a} → ${b}`).join('; ') || '—'}</td>
+                    <td className="small wrap-cell">{Object.entries(h.changes).filter(([k]) => data.labels[k]) /* drops retired cutoffs such as the board size */
+                      .map(([k, [a, b]]) => `${data.labels[k]}: ${a} → ${b}`).join('; ') || '—'}</td>
                     <td>{h.confirmed ? 'Yes' : 'No'}</td>
                   </tr>
                 ))}
@@ -162,30 +161,6 @@ function WeightModel() {
   );
 }
 
-// ---------------------------------------------------------------- board
-function Board() {
-  const { data } = useResource('/api/thresholds');
-  const t = data?.values;
-  return (
-    <div className="stack">
-      <Card title="Printable sampling board" icon={ScanLine}>
-        <p>Four ArUco markers (ids 0–3) mark the corners of the measurement rectangle. The inner rectangle is currently
-          <strong> {t ? `${t.board_width_cm} × ${t.board_height_cm} cm` : '…'}</strong>. Change it under Cutoffs → Sampling board.</p>
-        <ol className="small" style={{ marginTop: 8 }}>
-          <li>Download the PDF and print it at <strong>100 % / actual size</strong> (no “fit to page”). A3 landscape fits the default size.</li>
-          <li>Glue it to a flat, matte board. Measure the inner rectangle with a ruler, and enter the measured size if it differs.</li>
-          <li>Keep all four markers uncovered and dry. Place the whole fish inside the rectangle.</li>
-        </ol>
-        <div className="row wrap" style={{ marginTop: 12 }}>
-          <ApiLink className="btn primary" href="/api/board.pdf" download="tilapiers-sampling-board.pdf"><Printer size={18} aria-hidden="true" />Download PDF</ApiLink>
-          <ApiLink className="btn" href="/api/board.png" target="_blank" rel="noreferrer"><Download size={18} aria-hidden="true" />PNG preview</ApiLink>
-        </div>
-      </Card>
-      <ApiImage className="board-preview" src="/api/board.png" alt="Sampling board with four corner markers" />
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------- backup
 function Backup() {
   const act = useAction();
@@ -235,7 +210,7 @@ function ContentEditor() {
   );
 }
 
-const PANELS = { cutoffs: Cutoffs, weight: WeightModel, board: Board, backup: Backup, content: ContentEditor };
+const PANELS = { cutoffs: Cutoffs, weight: WeightModel, backup: Backup, content: ContentEditor };
 
 export default function Maintenance() {
   const [params] = useSearchParams();

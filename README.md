@@ -4,13 +4,12 @@
 
 Thesis prototype, CS 307, Technological Institute of the Philippines, Quezon City.
 
-Tilapiers is a web and mobile app for pond sampling rounds. The operator photographs each sampled fish (both sides) on a sampling board with four corner markers, then optionally weighs and measures it. The system:
+Tilapiers is a web and mobile app for pond sampling rounds. The operator photographs each sampled fish (both sides) with a phone, then weighs it on the facility scale and measures it with a ruler. The system:
 
-1. checks image quality, finds the markers and corrects the photo to a flat view with a known scale;
-2. outlines the fish and measures its **length and area**;
-3. screens it with the team's YOLO model and flags visible skin defects: **Skin erosion** (eroded skin, missing scales, pale patches), **Red sores** (bleeding sores, ulcers, reddened fins) or **Healthy** (no visible defect). It does not name a disease;
-4. estimates its **weight** by regression and computes the condition factor K;
-5. gives the fish and the pond a **Health status** (Normal / Watch / Refer to technician) and the pond a **Harvest readiness status** (Not Ready / Approaching / Ready, with health as a clearance check).
+1. checks image quality and notes any problem (the photo is still screened);
+2. screens it with the team's YOLO model and flags visible skin defects: **Skin erosion** (eroded skin, missing scales, pale patches), **Red sores** (bleeding sores, ulcers, reddened fins) or **Healthy** (no visible defect). It does not name a disease;
+3. computes the condition factor K from the scale weight and ruler length you enter;
+4. gives the fish and the pond a **Health status** (Normal / Watch / Needs action) and the pond a **Harvest readiness status** (Not Ready / Approaching / Ready, with health as a clearance check).
 
 It screens; it does **not** diagnose, recommend treatment, or make the harvest decision. No sensors are installed at the ponds.
 
@@ -22,16 +21,15 @@ It screens; it does **not** diagnose, recommend treatment, or make the harvest d
 | Ponds and stocking, cutoffs with a dated history, backup and restore | Working |
 | Sampling round: create, upload both sides per fish, immediate output, retake, complete | Working |
 | Image-quality check (sharpness, exposure, glare) | Working. Thresholds are starting values to tune on pilot photos. |
-| Board markers, flat-view correction, cm scale | Working (ArUco `DICT_4X4_50`, printable board in Settings) |
 | Disease screening | **Working with the team's YOLOv8s** (`backend/models/yolov8s_best.pt`). YOLO26s can be swapped in through `.env`. |
-| Fish outline (length, area) | **Interim:** classical segmentation on the flat-view board, labeled "classical", until a YOLO segmentation model is trained (`TILAPIERS_SEG_WEIGHTS`). |
+| Length, weight, K | From the manual ruler and scale values. The sampling board (ArUco markers, flat-view photo measurement) was removed; rounds recorded with it keep their stored values. |
 | Weight regression: linear vs degree-2, backward elimination, grouped CV | Working. A **provisional** W = a·Lᵇ curve is used until 10 or more fish with scale weights exist and you press *Fit* in Settings. |
-| Health and Harvest readiness rules | Working. **Cutoffs are provisional** until marked confirmed with the BFAR technician in Settings. |
+| Health and Harvest readiness rules | Working. **Cutoffs are provisional** until marked confirmed with BFAR in Settings. |
 | Optional verified checks on fish and rounds | Working |
-| Results & accuracy (Evaluation): paper Tables 10 and 11, training curve, weight-model table, κ_w agreement, Refer recall, length and weight error, retake rate, CSV export (all or per round) | Working |
+| Results & accuracy (Evaluation): paper Tables 10 and 11, training curve, weight-model table, κ_w agreement, Needs-action recall, length and weight error, retake rate, CSV export (all or per round) | Working |
 | FAQs, About Us (editable in Settings) | Working |
 
-**Differences from the paper (temporary):** local SQLite and file storage instead of a cloud database; YOLOv8s instead of YOLO26s for screening (YOLOv8s ranked first in four of the five weightings in Table 11); classical outline instead of YOLO26-seg.
+**Differences from the paper (temporary):** local SQLite and file storage instead of a cloud database; YOLOv8s instead of YOLO26s for screening (YOLOv8s ranked first in four of the five weightings in Table 11); manual ruler and scale measurements instead of photo measurement.
 
 ## Run the demo (for the panel)
 
@@ -45,11 +43,10 @@ Open http://127.0.0.1:8000. The script also prints the laptop's address, so a ph
 
 Demo mode uses one operator account: **`operator`** / **`operator123`** (click **Use demo account** on the login page).
 
-Demo mode seeds two ponds with completed rounds (all marked **Demo data**). Pond 1 is Ready. Pond 2 is Approaching, with two fish referred to the technician.
+Demo mode seeds two ponds with completed rounds (all marked **Demo data**). Pond 1 is Ready. Pond 2 is Approaching, with two fish marked Needs action.
 
 **Demo tips**
-- *Real fish on the board:* print the board (Settings → Board → PDF, at 100 % scale) and run a round with "Sampling board" on.
-- *Public dataset photos:* when creating the round, choose "Public / test photos (no board)". Fish are screened, but length and weight show "Board off: no size or weight" / "No scale: not measured". Checked skin-erosion, red-sore and no-defect pairs are in `docs/demo-photos/`. In this mode a photo that fails the quality check is still screened, with a note; with the board it must be retaken.
+- *Photos:* every round screens each photo directly. Checked skin-erosion, red-sore and no-defect pairs are in `docs/demo-photos/`. A photo with a quality problem is still screened, with a note. Enter the scale weight and ruler length to see weight, length and K.
 
 ## Field use
 

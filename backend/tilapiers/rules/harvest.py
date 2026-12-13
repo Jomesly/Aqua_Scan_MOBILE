@@ -2,7 +2,7 @@
 
 The status describes the pond at the sampling round. The growth curve is only
 fitted over the observed days and never used as a harvest-date forecast. The
-harvest decision stays with the caretaker and the technician.
+harvest decision stays with the caretaker.
 """
 
 import math
@@ -102,5 +102,5 @@ def readiness(weights_g, mean_k, days_of_culture, growth, pond_health, t=Thresho
     if doc is not None and doc > t.culture_days_max:
         notes.append("Days of culture exceed the usual culture period.")
     notes.append("The status describes the pond at this round. It is not a harvest-date forecast; "
-                 "the harvest decision stays with the caretaker and the technician.")
+                 "the harvest decision stays with the caretaker.")
     return {"status": status, "criteria": criteria, "met": met, "size": size, "notes": notes}

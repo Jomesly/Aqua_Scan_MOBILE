@@ -19,9 +19,6 @@ export const MODEL_CLASSES = Object.freeze([HEALTHY, RED_SORES, EROSION]);
 export const IMGSZ = 640;
 export const DEFAULT_DET_CONF = 0.25;
 export const DEFAULT_NMS_IOU = 0.45;
-export const DEFAULT_BOARD_WIDTH_CM = 32.0;
-export const DEFAULT_BOARD_HEIGHT_CM = 20.0;
-export const MAX_BOARD_CM = 100.0;
 
 function roundTo(value, decimals) {
   const factor = 10 ** decimals;

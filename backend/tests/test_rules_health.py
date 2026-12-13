@@ -1,3 +1,5 @@
+import pytest
+
 from tilapiers.rules import health
 from tilapiers.rules.thresholds import Thresholds
 
@@ -23,15 +25,18 @@ def test_healthy_with_low_k_is_watch():
 def test_healthy_without_k_is_normal_and_says_k_not_measured():
     r = health.fish_status("Healthy", 0.9, None, T)
     assert r["status"] == health.NORMAL
-    assert any("K not measured" in x for x in r["reasons"])
+    assert "K not measured (enter the scale weight and ruler length)." in r["reasons"]
 
 
 def test_disease_below_referral_cutoff_is_watch():
     assert health.fish_status("Skin erosion", 0.4, 1.2, T)["status"] == health.WATCH
 
 
-def test_disease_at_referral_cutoff_is_refer():
-    assert health.fish_status("Red sores", 0.5, 1.2, T)["status"] == health.REFER
+@pytest.mark.parametrize("confidence", [0.5, 0.8])
+def test_defect_at_or_above_referral_cutoff_needs_action(confidence):
+    result = health.fish_status("Red sores", confidence, 1.2, T)
+    assert result["status"] == "Needs action"
+    assert any(reason.endswith("Set the fish apart and check it closely.") for reason in result["reasons"])
 
 
 def test_no_screening_result_is_unscreened():

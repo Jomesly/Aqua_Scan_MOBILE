@@ -71,16 +71,3 @@ class Screener:
     def info(self):
         return {"name": self.name, "available": self.available, "error": self.error,
                 "classes": [DEFECT_OF_LABEL.get(n, n) for n in self.names.values()], "path": str(self.path) if self.path else None}
-
-
-def load_seg(weights_path):
-    """Optional YOLO segmentation model for the fish outline."""
-    if not weights_path or not Path(weights_path).exists():
-        return None
-    try:
-        from ultralytics import YOLO
-
-        return YOLO(str(weights_path))
-    except Exception:  # pragma: no cover
-        log.exception("Could not load segmentation model")
-        return None

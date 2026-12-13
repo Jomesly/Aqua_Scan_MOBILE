@@ -9,7 +9,7 @@ import pytest
 from fakes import FakeScreener
 from fastapi.testclient import TestClient
 from itsdangerous import URLSafeTimedSerializer
-from synth import board_photo
+from synth import fish_photo
 
 from tilapiers.auth import COOKIE, hash_password
 from tilapiers.main import create_app
@@ -21,7 +21,6 @@ def app_client(settings, monkeypatch):
     monkeypatch.setenv("TILAPIERS_OPERATOR_PASSWORD", "operator123")
     app = create_app(settings, screener=FakeScreener("Skin erosion", 0.8))
     with TestClient(app) as c:
-        app.state.services.update_thresholds({"board_width_cm": 38, "board_height_cm": 26}, "test")
         yield c
 
 
@@ -36,6 +35,7 @@ def test_operator_login_and_me_has_no_role(settings):
     with TestClient(create_app(settings, screener=FakeScreener())) as client:
         system = client.get("/api/system")
         assert system.status_code == 200
+        assert "segmentation" not in system.json()
         assert system.json()["demo_accounts"] == [{"username": "operator", "password": "operator123"}]
         user = login(client)
         assert user["username"] == "operator"
@@ -105,7 +105,7 @@ def test_operator_never_gets_403(app_client):
     draft_fish = app_client.post(f"/api/rounds/{draft_id}/fish", json={})
     assert draft_fish.status_code == 201, draft_fish.text
     draft_fish_id = draft_fish.json()["id"]
-    jpg = cv2.imencode(".jpg", board_photo())[1].tobytes()
+    jpg = cv2.imencode(".jpg", fish_photo())[1].tobytes()
     backup = app_client.get("/api/backup")
     assert backup.status_code == 200
     for method, path, kwargs, expected in [
@@ -227,34 +227,46 @@ def test_export_fish_csv_round_filter(app_client):
 def test_full_round_flow(app_client):
     login(app_client)
     pond = app_client.post("/api/ponds", json={"name": "Pond A", "stocked_count": 500}).json()
-    rnd = app_client.post("/api/rounds", json={"pond_id": pond["id"], "days_of_culture": 90,
-                                               "board_mode": True}).json()
+    response = app_client.post("/api/rounds", json={
+        "pond_id": pond["id"], "days_of_culture": 90, "board_mode": True,
+    })
+    assert response.status_code == 201
+    rnd = response.json()
+    assert rnd["board_mode"] is False
+    db = app_client.app.state.services.db
+    assert db.one("SELECT board_mode FROM rounds WHERE id = ?", (rnd["id"],)) == {"board_mode": 0}
+    patched = app_client.patch(f"/api/rounds/{rnd['id']}", json={"board_mode": True, "notes": "Checked"})
+    assert patched.status_code == 200 and patched.json()["board_mode"] is False
     fish = app_client.post(f"/api/rounds/{rnd['id']}/fish", json={}).json()
-    jpg = cv2.imencode(".jpg", board_photo())[1].tobytes()
+    jpg = cv2.imencode(".jpg", fish_photo())[1].tobytes()
     r = app_client.post(f"/api/fish/{fish['id']}/photos/A", files={"file": ("a.jpg", jpg, "image/jpeg")})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["photo"]["ok"] and body["fish"]["cls"] == "Skin erosion"
     assert app_client.get(body["photo"]["annotated_url"]).status_code == 200
-    app_client.patch(f"/api/fish/{fish['id']}", json={"scale_weight_g": 120, "ruler_length_cm": 20.2})
+    assert body["fish"]["k"] is None
+    measured = app_client.patch(f"/api/fish/{fish['id']}", json={"scale_weight_g": 120, "ruler_length_cm": 20})
+    assert measured.status_code == 200
+    assert measured.json()["k"] == 1.5
     done = app_client.post(f"/api/rounds/{rnd['id']}/complete").json()
     assert done["status"] == "completed"
-    assert done["assessment"]["health"]["status"] == "Refer to technician"
+    assert done["assessment"]["summary"]["avg_weight_g"] == 120
+    assert done["assessment"]["health"]["status"] == "Needs action"
     r = app_client.post(f"/api/fish/{fish['id']}/review", json={"signs": "erosion", "note": "eye cloudy"})
     assert r.status_code == 200
     assert r.json()["reviewed_by"] == "operator"
     r = app_client.post(f"/api/rounds/{rnd['id']}/assessment",
-                        json={"tech_health": "Refer to technician", "tech_readiness": "Not Ready"})
+                        json={"tech_health": "Needs action", "tech_readiness": "Not Ready"})
     assert r.status_code == 200
     assert r.json()["tech_by"] == "operator"
     ev = app_client.get("/api/evaluation").json()
     assert ev["health"]["n"] == 1 and ev["health"]["accuracy"] == 1.0
 
 
-def test_board_sheet_downloads(app_client):
+@pytest.mark.parametrize("extension", ["png", "pdf"])
+def test_board_downloads_are_gone(app_client, extension):
     login(app_client)
-    r = app_client.get("/api/board.png")
-    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert app_client.get(f"/api/board.{extension}").status_code == 404
 
 
 def with_legacy_users(backup, tmp_path):

@@ -39,8 +39,8 @@ def assess(img_bgr):
     if bright < BRIGHTNESS_MIN:
         reasons.append("Photo is too dark: move out of deep shade.")
     elif bright > BRIGHTNESS_MAX:
-        reasons.append("Photo is too bright: shade the board from direct sun.")
+        reasons.append("Photo is too bright: shade the fish from direct sun.")
     if glare > GLARE_MAX_SHARE:
-        reasons.append("Strong glare on the board: tilt or shade it to remove reflections.")
+        reasons.append("Strong glare on the fish: tilt the phone or shade the fish to remove reflections.")
     return {"ok": not reasons, "sharpness": round(sharp, 1), "brightness": round(bright, 1),
             "glare_share": round(glare, 4), "reasons": reasons}

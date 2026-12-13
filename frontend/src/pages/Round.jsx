@@ -13,6 +13,7 @@ import { RoundAssessment } from '../components/Assessment';
 import { api, useResource } from '../lib/api';
 import { fishCamera } from '../lib/camera';
 import { fmtDate, fmtNum, SIGNS_LABEL } from '../lib/format';
+import { HEALTH_LABELS, NEEDS_ACTION, normalizeHealth } from '../lib/labels';
 
 function PhotoSlot({ fish, side, onDone, onBusyChange, onAnnounce, disabled }) {
   const photo = fish.photos.find((p) => p.side === side);
@@ -111,6 +112,12 @@ function PhotoSlot({ fish, side, onDone, onBusyChange, onAnnounce, disabled }) {
   );
 }
 
+// Failure reasons stored by the retired sampling-board check (legacy draft rounds). The photo just needs a retake now.
+const RETIRED_BOARD_REASONS = ['Board marker missing', 'No fish outline found on the board', 'Fish outline too small', 'Fish touches the board edge'];
+const photoReasons = (p) => (p.reasons.some((r) => RETIRED_BOARD_REASONS.some((x) => r.startsWith(x)))
+  ? 'It was checked with an older version of the app; retake it to screen it.'
+  : p.reasons.join(' '));
+
 /** Photo-check results for both sides, spanning the full card width under the photo tiles. */
 function PhotoChecks({ fish }) {
   const failed = ['A', 'B'].map((side) => fish.photos.find((p) => p.side === side)).filter((p) => p && !p.ok);
@@ -121,7 +128,7 @@ function PhotoChecks({ fish }) {
       {failed.map((p) => (
         <div key={p.side} className="photo-fail">
           <TriangleAlert size={16} aria-hidden="true" />
-          <div><strong>Side {p.side}: retake needed.</strong> {p.reasons.join(' ')}</div>
+          <div><strong>Side {p.side}: retake needed.</strong> {photoReasons(p)}</div>
         </div>
       ))}
       {notes.map((p) => <p key={p.side} className="xs muted">Side {p.side}: {p.reasons.join(' ')}</p>)}
@@ -129,19 +136,22 @@ function PhotoChecks({ fish }) {
   );
 }
 
+/** Size and condition from the manual ruler and scale values (photo values only on rounds from the board era). */
 function Measure({ fish }) {
-  const noScale = fish.photos.length > 0 && fish.length_cm == null;
+  const length = fish.ruler_length_cm ?? fish.length_cm;
+  const weight = fish.scale_weight_g ?? fish.est_weight_g;
+  if (length == null && weight == null) return null;
   return (
     <dl className="measure">
-      <div><dt>Length</dt><dd>{fish.length_cm != null ? `${fmtNum(fish.length_cm)} cm` : noScale ? 'No scale' : '—'}</dd></div>
-      <div><dt>Area</dt><dd>{fish.area_cm2 != null ? `${fmtNum(fish.area_cm2, 0)} cm²` : '—'}</dd></div>
-      <div><dt>Est. weight</dt><dd>{fish.est_weight_g != null ? `${fmtNum(fish.est_weight_g, 0)} g` : '—'}</dd></div>
+      <div><dt>Length</dt><dd>{length != null ? `${fmtNum(length)} cm` : '—'}</dd></div>
+      <div><dt>{fish.scale_weight_g == null && weight != null ? 'Est. weight' : 'Weight'}</dt>
+        <dd>{weight != null ? `${fmtNum(weight, 0)} g` : '—'}</dd></div>
       <div><dt>K</dt><dd>{fmtNum(fish.k, 2)}</dd></div>
     </dl>
   );
 }
 
-function FishCapture({ fish, onChange, onDelete, boardMode, onAnnounce }) {
+function FishCapture({ fish, onChange, onDelete, onAnnounce }) {
   const [vals, setVals] = useState({ scale_weight_g: fish.scale_weight_g ?? '', ruler_length_cm: fish.ruler_length_cm ?? '' });
   const [busySides, setBusySides] = useState({ A: false, B: false });
   const uploading = busySides.A || busySides.B;
@@ -171,7 +181,7 @@ function FishCapture({ fish, onChange, onDelete, boardMode, onAnnounce }) {
             <HealthBadge value={fish.status} />
             {fish.sides < 2 && <span className="tag warn">{fish.sides} of 2 photos</span>}
           </div>
-          {boardMode ? <Measure fish={fish} /> : <p className="xs muted">Board off: no size or weight</p>}
+          <Measure fish={fish} />
           {fish.reasons.length > 0 && <ul className="reasons">{fish.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
         </div>
       )}
@@ -249,21 +259,16 @@ function Capture({ round, reload, setRound }) {
       <p className="steps-compact">Step 2 of 3 · Photograph and weigh</p>
       <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
 
-      <Disclosure summary="Photo tips" meta={round.board_mode ? 'Board on' : 'No board'} defaultOpen={round.fish.length === 0}>
-        {round.board_mode ? (
-          <p className="small">For each fish: photograph <strong>Side A</strong> and <strong>Side B</strong> on the board with all four markers
-            visible, then (optionally) enter the scale weight and ruler length. A photo that fails the check says why: retake it while
-            the fish is still on the board.</p>
-        ) : (
-          <p className="small">For each fish: upload a photo of <strong>Side A</strong> and, if you have one, <strong>Side B</strong>. Each photo is
-            screened for visible skin defects (skin erosion, red sores). Without the board, length and weight are not measured.</p>
-        )}
+      <Disclosure summary="Photo tips" defaultOpen={round.fish.length === 0}>
+        <p className="small">For each fish: photograph <strong>Side A</strong> and <strong>Side B</strong>, filling most of the frame with the
+          whole fish. Each photo is screened for visible skin defects (skin erosion, red sores). Weight, length and K come from the scale
+          weight and ruler length you enter under Manual measurements.</p>
       </Disclosure>
 
       {round.fish.length === 0 && <p className="muted">No fish yet. Add the first sampled fish.</p>}
       <div className="fish-list">
         {round.fish.map((f) => (
-          <FishCapture key={f.id} fish={f} boardMode={round.board_mode} onChange={replaceFish} onDelete={() => removeFish(f)}
+          <FishCapture key={f.id} fish={f} onChange={replaceFish} onDelete={() => removeFish(f)}
             onAnnounce={setAnnouncement} />
         ))}
       </div>
@@ -303,7 +308,7 @@ function TechAssessment({ round, onSaved }) {
         <label className="field"><span className="label-text">Pond health</span>
           <select className="select" value={v.tech_health} onChange={(e) => setV({ ...v, tech_health: e.target.value })}>
             <option value="">Not checked</option>
-            {['Normal', 'Watch', 'Refer to technician'].map((x) => <option key={x}>{x}</option>)}
+            {HEALTH_LABELS.map((x) => <option key={x}>{x}</option>)}
           </select></label>
         <label className="field"><span className="label-text">Harvest readiness</span>
           <select className="select" value={v.tech_readiness} onChange={(e) => setV({ ...v, tech_readiness: e.target.value })}>
@@ -355,7 +360,7 @@ function FishTable({ fish, reload }) {
         </thead>
         <tbody>
           {fish.map((f) => (
-            <tr key={f.id} className={f.status === 'Refer to technician' ? 'flagged' : ''}>
+            <tr key={f.id} className={normalizeHealth(f.status) === NEEDS_ACTION ? 'flagged' : ''}>
               <td><strong>{f.code}</strong>{f.source === 'demo' && <DemoTag />}</td>
               <td>
                 <FishPhotos f={f} />
@@ -379,7 +384,7 @@ function FishTable({ fish, reload }) {
 
 function FishRow({ f, reload }) {
   return (
-    <div className={`fish-row ${f.status === 'Refer to technician' ? 'flagged' : ''}`}>
+    <div className={`fish-row ${normalizeHealth(f.status) === NEEDS_ACTION ? 'flagged' : ''}`}>
       <div className="fish-row-head">
         <strong>{f.code}</strong>
         <HealthBadge value={f.status} />
@@ -446,7 +451,6 @@ export default function Round() {
           <span className="eyebrow">
             Sampling round · {round.status === 'draft' ? 'Draft' : 'Completed'}
             {round.source === 'demo' && <DemoTag />}
-            {!round.board_mode && <span className="tag">No board: screening only</span>}
           </span>
           <h1>{round.pond_name}, {fmtDate(round.sampled_at)}</h1>
           <p>Day {fmtNum(round.days_of_culture, 0)} of culture · {round.fish.length} fish

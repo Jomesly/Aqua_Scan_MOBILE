@@ -50,7 +50,7 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     sampled_at TEXT NOT NULL,
     days_of_culture REAL,
     fish_count_n INTEGER,
-    board_mode INTEGER NOT NULL DEFAULT 1,
+    board_mode INTEGER NOT NULL DEFAULT 0,
     capture_condition TEXT,
     notes TEXT,
     status TEXT NOT NULL DEFAULT 'draft',
@@ -161,4 +161,32 @@ export async function migrateSchema(db) {
     },
   ]);
   return true;
+}
+
+const LEGACY_TEXT = Object.freeze([
+  ['Refer to technician', 'Needs action'],
+  ['Set the fish apart until the technician checks it.', 'Set the fish apart and check it closely.'],
+  ['K not measured (no scale or no weight).', 'K not measured (enter the scale weight and ruler length).'],
+]);
+
+/**
+ * Bring records written by older versions up to the current labels: the severe status
+ * "Refer to technician" is now "Needs action". Idempotent; mirrors `Database.migrate_legacy()`.
+ */
+export async function migrateLegacy(db) {
+  const [legacyRefer, refer] = LEGACY_TEXT[0];
+  const statements = [
+    { sql: 'UPDATE fish SET status = ? WHERE status = ?', params: [refer, legacyRefer] },
+    { sql: 'UPDATE rounds SET tech_health = ? WHERE tech_health = ?', params: [refer, legacyRefer] },
+    { sql: 'UPDATE content SET body_md = REPLACE(body_md, ?, ?) WHERE body_md LIKE ?', params: [legacyRefer, refer, `%${legacyRefer}%`] },
+  ];
+  for (const [table, col] of [['fish', 'reasons_json'], ['rounds', 'snapshot_json']]) {
+    for (const [oldText, newText] of LEGACY_TEXT) {
+      statements.push({
+        sql: `UPDATE ${table} SET ${col} = REPLACE(${col}, ?, ?) WHERE ${col} LIKE ?`,
+        params: [oldText, newText, `%${oldText}%`],
+      });
+    }
+  }
+  await db.transaction(statements);
 }

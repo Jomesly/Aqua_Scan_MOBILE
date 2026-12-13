@@ -52,7 +52,7 @@ export function agreement(rawPairs, labels) {
   };
 }
 
-export function referRecall(pairs, refer = 'Refer to technician') {
+export function referRecall(pairs, refer = 'Needs action') {
   const techRefer = (pairs || []).filter(([, t]) => t === refer);
   if (techRefer.length === 0) return null;
   const hits = techRefer.filter(([s]) => s === refer).length;

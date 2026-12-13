@@ -1,4 +1,5 @@
 import io
+import json
 import sqlite3
 import zipfile
 from contextlib import closing
@@ -7,7 +8,7 @@ from pathlib import Path
 import cv2
 import pytest
 from fakes import FakeScreener
-from synth import board_photo
+from synth import fish_photo
 
 from tilapiers.auth import hash_password
 from tilapiers.db import Database
@@ -23,15 +24,14 @@ def _jpg(img):
 def svc(settings):
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     with closing(Database(settings.db_path)) as db:
-        s = Services(db, settings, FakeScreener("Red sores", 0.8), None)
-        s.update_thresholds({"board_width_cm": 38.0, "board_height_cm": 26.0}, "test", confirmed=False)
+        s = Services(db, settings, FakeScreener("Red sores", 0.8))
         yield s
 
 
 @pytest.fixture
 def rnd(svc):
     pond = svc.create_pond({"name": "Pond 1", "stocked_count": 1000, "stocked_at": "2026-06-01"})
-    return svc.create_round(pond["id"], {"days_of_culture": 120, "board_mode": True}, "operator")
+    return svc.create_round(pond["id"], {"days_of_culture": 120}, "operator")
 
 
 @pytest.fixture
@@ -41,8 +41,19 @@ def legacy_database(tmp_path):
         pond = db.insert("ponds", {"name": "Legacy pond", "created_at": 0})
         round_id = db.insert("rounds", {
             "pond_id": pond, "sampled_at": "2026-10-01", "created_by": "caretaker", "created_at": 0,
+            "board_mode": 1, "status": "completed", "tech_health": "Refer to technician",
+            "snapshot_json": json.dumps({
+                "health": {"status": "Refer to technician"},
+                "summary": {"status_counts": {"Refer to technician": 1}, "avg_weight_g": 158.5},
+            }),
         })
-        fish_id = db.insert("fish", {"round_id": round_id, "code": "Legacy fish", "created_at": 0})
+        fish_id = db.insert("fish", {
+            "round_id": round_id, "code": "Legacy fish", "created_at": 0, "status": "Refer to technician",
+            "reasons_json": '["Refer to technician for a closer check."]',
+            "length_cm": 21.5, "area_cm2": 82, "est_weight_g": 158.5, "k": 1.595,
+        })
+        db.set_setting("thresholds", {"board_width_cm": 38, "board_height_cm": 26, "target_weight_g": 345})
+        db.insert("content", {"key": "faqs", "title": "Old help", "body_md": "Refer to technician or review the log."})
         db.insert("photos", {"fish_id": fish_id, "side": "A", "path": "uploads/legacy.jpg", "ok": 1, "created_at": 0})
 
     users = [
@@ -67,33 +78,28 @@ def legacy_database(tmp_path):
     return path, users, round_id
 
 
-def test_upload_side_a_screens_and_measures(svc, rnd):
+def test_legacy_draft_upload_screens_without_markers(svc, rnd):
+    svc.db.update("rounds", rnd["id"], {"board_mode": 1})
+    assert svc.update_round(rnd["id"], {"board_mode": False, "notes": "Keep legacy mode"})["board_mode"] is True
     fish = svc.add_fish(rnd["id"])
-    out = svc.upload_photo(fish["id"], "A", _jpg(board_photo()))
-    assert out["photo"]["ok"], out["photo"]["result"]["reasons"]
-    f = out["fish"]
-    assert f["cls"] == "Red sores" and f["conf"] == 0.8
-    assert abs(f["length_cm"] - 20) < 1
-    assert f["status"] == "Refer to technician"
-    assert f["est_weight_g"] is not None and f["k"] is not None
-    assert f["sides"] == 1
+    out = svc.upload_photo(fish["id"], "A", _jpg(fish_photo()))
+    photo, fish = out["photo"], out["fish"]
+    assert photo["ok"] and photo["annotated_url"]
+    assert not any("board" in reason.lower() for reason in photo["reasons"])
+    assert (fish["cls"], fish["conf"], fish["status"], fish["sides"]) == ("Red sores", 0.8, "Needs action", 1)
+    assert all(fish[key] is None for key in ("length_cm", "area_cm2", "est_weight_g", "k"))
 
 
-def test_missing_marker_photo_is_rejected_and_fish_not_processed(svc, rnd):
+def test_retake_replaces_side_without_counting_quality_note_as_failure(svc, rnd):
     fish = svc.add_fish(rnd["id"])
-    out = svc.upload_photo(fish["id"], "A", _jpg(board_photo(cover_marker=0)))
-    assert not out["photo"]["ok"]
-    assert out["fish"]["cls"] is None
-    assert out["fish"]["status"] == "Not screened"
-
-
-def test_retake_replaces_side(svc, rnd):
-    fish = svc.add_fish(rnd["id"])
-    svc.upload_photo(fish["id"], "A", _jpg(board_photo(cover_marker=0)))
-    out = svc.upload_photo(fish["id"], "A", _jpg(board_photo()))
+    first = svc.upload_photo(fish["id"], "A", _jpg(fish_photo(blur=True)))
+    assert first["photo"]["ok"]
+    assert any(reason.startswith("Quality note:") for reason in first["photo"]["reasons"])
+    out = svc.upload_photo(fish["id"], "A", _jpg(fish_photo()))
+    assert out["photo"]["id"] != first["photo"]["id"]
     assert out["photo"]["ok"]
-    assert len(svc.get_round(rnd["id"])["fish"][0]["photos"]) == 1
-    assert svc.retake_stats()["failed"] == 1
+    assert svc.get_round(rnd["id"])["fish"][0]["photos"] == [out["photo"]]
+    assert svc.retake_stats()["failed"] == 0
 
 
 def test_empty_round_completes_as_insufficient(svc, rnd):
@@ -105,19 +111,23 @@ def test_empty_round_completes_as_insufficient(svc, rnd):
 
 def test_snapshot_unchanged_after_cutoff_change(svc, rnd):
     fish = svc.add_fish(rnd["id"])
-    svc.upload_photo(fish["id"], "A", _jpg(board_photo()))
+    svc.upload_photo(fish["id"], "A", _jpg(fish_photo()))
     before = svc.complete_round(rnd["id"])["assessment"]
     svc.update_thresholds({"referral_conf": 0.95, "target_weight_g": 10}, "operator", confirmed=False)
     after = svc.get_round(rnd["id"])["assessment"]
     assert after == before
-    assert after["health"]["status"] == "Refer to technician"
+    assert after["health"]["status"] == "Needs action"
 
 
-def test_biomass_uses_count(svc, rnd):
+def test_biomass_and_summary_use_scale_weight_and_count(svc, rnd):
     fish = svc.add_fish(rnd["id"])
-    svc.upload_photo(fish["id"], "A", _jpg(board_photo()))
-    s = svc.round_assessment(rnd["id"])["summary"]
-    assert s["biomass_kg"] == pytest.approx(s["avg_weight_g"] * 1000 / 1000, rel=1e-3)
+    svc.upload_photo(fish["id"], "A", _jpg(fish_photo()))
+    measured = svc.update_fish(fish["id"], {"scale_weight_g": 180, "ruler_length_cm": 25})
+    assert measured["k"] == 1.152
+    summary = svc.round_assessment(rnd["id"])["summary"]
+    assert summary["avg_weight_g"] == 180
+    assert summary["biomass_kg"] == 180
+    assert summary["count_used"] == 1000
 
 
 def test_users_authenticate(svc):
@@ -162,6 +172,33 @@ def test_migrates_legacy_users_table(legacy_database):
             assert db.one("SELECT side, path FROM photos") == {"side": "A", "path": "uploads/legacy.jpg"}
 
 
+def assert_legacy_round_migrated(svc, round_id):
+    round_ = svc.get_round(round_id)
+    assert round_["status"] == "completed" and round_["board_mode"] is True
+    assert round_["tech_health"] == round_["assessment"]["health"]["status"] == "Needs action"
+    assert round_["assessment"]["summary"] == {"status_counts": {"Needs action": 1}, "avg_weight_g": 158.5}
+    fish, = round_["fish"]
+    assert fish["status"] == "Needs action"
+    assert fish["reasons"] == ["Needs action for a closer check."]
+    assert (fish["length_cm"], fish["area_cm2"], fish["est_weight_g"], fish["k"]) == (21.5, 82, 158.5, 1.595)
+    assert svc.get_content("faqs")["body_md"] == "Needs action or review the log."
+    thresholds = svc.thresholds().to_dict()
+    assert thresholds["target_weight_g"] == 345
+    assert "board_width_cm" not in thresholds and "board_height_cm" not in thresholds
+
+
+def test_legacy_health_labels_migrate_on_open_and_are_idempotent(settings, legacy_database):
+    path, _, round_id = legacy_database
+    with closing(Database(path)) as db:
+        svc = Services(db, settings, FakeScreener())
+        assert_legacy_round_migrated(svc, round_id)
+        queries = ("SELECT * FROM fish", "SELECT * FROM rounds", "SELECT * FROM content", "SELECT * FROM settings")
+        before = [db.all(query) for query in queries]
+        for _ in range(2):
+            db.migrate_legacy()
+            assert [db.all(query) for query in queries] == before
+
+
 @pytest.mark.parametrize("active_user", [True, False])
 def test_restore_legacy_backup(svc, legacy_database, active_user):
     path, _, round_id = legacy_database
@@ -181,8 +218,9 @@ def test_restore_legacy_backup(svc, legacy_database, active_user):
         return
 
     svc.restore_zip(backup.getvalue())
+    assert_legacy_round_migrated(svc, round_id)
     with closing(Database(svc.settings.db_path)) as db:
-        restored = Services(db, svc.settings, FakeScreener(), None)
+        restored = Services(db, svc.settings, FakeScreener())
         assert db.all("SELECT username, role FROM users WHERE active = 1") == [
             {"username": "caretaker", "role": "operator"}
         ]
@@ -214,3 +252,18 @@ def test_old_disease_labels_are_converted_when_the_database_opens(settings):
     assert '"Skin erosion": 2' in snap and "Aeromonas" not in snap
     assert '"Healthy"' in db.one("SELECT result_json FROM photos")["result_json"]
     assert db.one("SELECT cls FROM fish WHERE id = ?", (fid2,))["cls"] == "Healthy"
+
+
+def test_photo_file_only_serves_files_inside_uploads(svc, rnd, tmp_path):
+    from tilapiers.services import NotFound
+
+    fish = svc.add_fish(rnd["id"], {})
+    outside = tmp_path / "outside.jpg"  # e.g. a path planted by a crafted backup database
+    outside.write_bytes(b"not a photo")
+    inside = svc._round_dir(rnd["id"]) / "inside.jpg"
+    inside.write_bytes(b"photo")
+    bad = svc.db.insert("photos", {"fish_id": fish["id"], "side": "A", "path": str(outside), "ok": 1})
+    good = svc.db.insert("photos", {"fish_id": fish["id"], "side": "B", "path": str(inside), "ok": 1})
+    with pytest.raises(NotFound):
+        svc.photo_file(bad, "raw")
+    assert Path(svc.photo_file(good, "raw")) == inside

@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Camera, CloudSun, Images, Printer, ScanLine, Sun, Trees } from 'lucide-react';
+import { Camera, CloudSun, Sun, Trees } from 'lucide-react';
 import { Button, Disclosure, Empty, Field, LoadError, Loading, Notice, Segmented } from '../components/ui';
-import { ApiLink } from '../components/ApiMedia';
 import { DemoTag } from '../components/Status';
 import { api, useResource } from '../lib/api';
 import { fmtDate, fmtNum, todayIso } from '../lib/format';
@@ -18,7 +17,7 @@ export default function NewRound() {
   const { data: ponds, error, loading, reload } = useResource('/api/ponds');
   const [form, setForm] = useState({
     pond_id: params.get('pond') ? Number(params.get('pond')) : null, sampled_at: todayIso(), days_of_culture: '',
-    fish_count_n: '', board_mode: 'board', capture_condition: 'open sunlight', notes: '',
+    fish_count_n: '', capture_condition: 'open sunlight', notes: '',
   });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
@@ -58,7 +57,7 @@ export default function NewRound() {
         pond_id: form.pond_id, sampled_at: form.sampled_at,
         days_of_culture: form.days_of_culture === '' ? null : Number(form.days_of_culture),
         fish_count_n: form.fish_count_n === '' ? null : Number(form.fish_count_n),
-        board_mode: form.board_mode === 'board', capture_condition: form.capture_condition, notes: form.notes || null,
+        capture_condition: form.capture_condition, notes: form.notes || null,
       });
       navigate(`/rounds/${r.id}`);
     } catch (ex) { setErr(ex.message); setBusy(false); }
@@ -115,20 +114,9 @@ export default function NewRound() {
         <Field label="Notes (optional)" htmlFor="notes">
           <textarea id="notes" className="textarea" rows={2} value={form.notes} onChange={set('notes')} />
         </Field>
-        <p className="subtle">
-          With the board, all four corner markers must be visible: they give every photo its scale.{' '}
-          <ApiLink className="inline-link" href="/api/board.pdf" download="tilapiers-sampling-board.pdf" target="_blank" rel="noreferrer">
-            <Printer size={14} aria-hidden="true" style={{ verticalAlign: '-2px' }} /> Print the board</ApiLink>
-        </p>
       </Disclosure>
 
       <div className="scan-go">
-        <Segmented name="mode" label="Photo source" value={form.board_mode} onChange={(v) => setForm({ ...form, board_mode: v })}
-          options={[{ value: 'board', label: 'Sampling board', icon: ScanLine },
-            { value: 'public', label: 'No board', icon: Images }]} />
-        {form.board_mode !== 'board' && (
-          <Notice kind="warn">No board, no scale: fish are <strong>screened only</strong>. Length, weight and harvest readiness are not measured.</Notice>
-        )}
         {err && <Notice kind="error">{err}</Notice>}
         <div className="row">
           <Button type="submit" className="primary scan-start" busy={busy} icon={Camera}>Start round</Button>

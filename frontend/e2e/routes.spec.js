@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect } from '@playwright/test';
 import { join } from 'node:path';
-import { openRoute, setTheme, test } from './fixtures.js';
+import { displayMatrix, loginDemo, openRoute, setTheme, test } from './fixtures.js';
 
 const routes = [
   { label: '/', path: () => '/', ready: (page) => page.getByRole('link', { name: 'Start scan', exact: true }) },
@@ -15,6 +15,30 @@ const routes = [
   { label: '/evaluation', path: () => '/evaluation', ready: (page) => page.getByRole('heading', { name: /How well does Tilapiers agree/ }) },
   { label: '/profile', path: () => '/profile', ready: (page) => page.getByRole('textbox', { name: /name/i }) },
 ];
+
+const copyRoutes = [
+  { path: '/welcome', public: true, ready: (page) => page.getByRole('heading', { level: 1 }) },
+  { path: '/login', public: true, ready: (page) => page.getByRole('button', { name: 'Use demo account' }) },
+  { path: '/review', ready: (page) => page.getByRole('link', { name: 'Start scan', exact: true }) },
+  { path: '/maintenance', ready: (page) => page.getByRole('navigation', { name: 'Settings sections' }) },
+  { path: '/faqs', ready: (page) => page.getByRole('heading', { name: 'Frequently asked questions' }) },
+  { path: '/about', ready: (page) => page.getByRole('heading', { name: 'About Tilapiers' }) },
+  { path: '/settings?tab=weight', ready: (page) => page.getByRole('button', { name: 'Fit weight model' }) },
+  { path: '/settings?tab=backup', ready: (page) => page.getByLabel('Backup file') },
+  { path: '/settings?tab=content', ready: (page) => page.getByRole('heading', { name: 'Edit help pages' }) },
+  { path: '/no-such-route', ready: (page) => page.getByText('Page not found', { exact: true }) },
+];
+
+async function checkCopyAndAccessibility(page) {
+  expect.soft(await page.evaluate(() => document.body.innerText), 'visible page uses retired copy')
+    .not.toMatch(/technician|sampling board|measuring board|board off|no board/i);
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  const severe = violations.filter(({ impact }) => impact === 'serious' || impact === 'critical');
+  expect.soft(severe.map(({ id, impact, nodes }) => ({
+    id, impact, targets: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })),
+  })), 'serious or critical axe violations').toEqual([]);
+  return severe;
+}
 
 function auditLayout() {
   const { scrollWidth, clientWidth } = document.documentElement;
@@ -47,42 +71,60 @@ function auditLayout() {
   return { scrollWidth, clientWidth, shrunken, primary };
 }
 
-for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
-  for (const theme of ['dark', 'light']) {
-    test.describe(`${viewport.width}x${viewport.height} ${theme}`, () => {
-      test.use({ viewport, colorScheme: theme });
+for (const { viewport, theme } of displayMatrix) {
+  test.describe(`${viewport.width}x${viewport.height} ${theme}`, () => {
+    test.use({ viewport, colorScheme: theme });
 
-      for (const [index, route] of routes.entries()) {
-        test(`${route.label} meets layout and accessibility requirements`, async ({ app }, testInfo) => {
-          await setTheme(app.context(), theme);
-          await openRoute(app, route.path(), route.ready(app));
-          await expect(app.locator('html')).toHaveAttribute('data-theme', theme);
-          await app.screenshot({
-            path: join(process.env.TILAPIERS_E2E_TEMP, 'matrix', `${viewport.width}-${theme}-${index}.png`),
-            animations: 'disabled',
-          });
-
-          const layout = await app.evaluate(auditLayout);
-          expect.soft(layout.scrollWidth, 'document scroll width').toBeLessThanOrEqual(layout.clientWidth);
-          expect.soft(layout.shrunken, 'interactive targets smaller than 44 × 44').toEqual([]);
-          expect.soft(layout.primary.length, `visible primary buttons: ${layout.primary.join(', ')}`).toBeLessThanOrEqual(1);
-
-          const { violations } = await new AxeBuilder({ page: app }).analyze();
-          const severe = violations.filter(({ impact }) => impact === 'serious' || impact === 'critical');
-          expect.soft(severe.map(({ id, impact, nodes }) => ({
-            id, impact, targets: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })),
-          })), 'serious or critical axe violations').toEqual([]);
-          await testInfo.attach('matrix-checks', {
-            contentType: 'application/json',
-            body: JSON.stringify({
-              overflow: layout.scrollWidth > layout.clientWidth,
-              touch: layout.shrunken,
-              primary: layout.primary,
-              axe: severe.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) })),
-            }),
-          });
+    for (const [index, route] of routes.entries()) {
+      test(`${route.label} meets layout and accessibility requirements`, async ({ app }, testInfo) => {
+        await setTheme(app.context(), theme);
+        await openRoute(app, route.path(), route.ready(app));
+        await expect(app.locator('html')).toHaveAttribute('data-theme', theme);
+        if (route.label === '/sample') {
+          await expect(app.getByRole('radiogroup', { name: 'Photo source' })).toHaveCount(0);
+          await expect(app.locator('a[href*="board.pdf"]')).toHaveCount(0);
+          if (viewport.width === 390) {
+            await expect(route.ready(app)).toBeInViewport({ ratio: 1 });
+            expect(await app.evaluate(() => scrollY)).toBe(0);
+          }
+        }
+        if (route.label === '/settings') {
+          await expect(route.ready(app).getByRole('link', { name: /sampling board/i })).toHaveCount(0);
+        }
+        if (route.label === '/evaluation') {
+          await expect(app.getByRole('heading', { name: 'Measurement error' })).toHaveCount(0);
+        }
+        await app.screenshot({
+          path: join(process.env.TILAPIERS_E2E_TEMP, 'matrix', `${viewport.width}-${theme}-${index}.png`),
+          animations: 'disabled',
         });
-      }
-    });
-  }
+
+        const layout = await app.evaluate(auditLayout);
+        expect.soft(layout.scrollWidth, 'document scroll width').toBeLessThanOrEqual(layout.clientWidth);
+        expect.soft(layout.shrunken, 'interactive targets smaller than 44 ? 44').toEqual([]);
+        expect.soft(layout.primary.length, `visible primary buttons: ${layout.primary.join(', ')}`).toBeLessThanOrEqual(1);
+
+        const severe = await checkCopyAndAccessibility(app);
+        await testInfo.attach('matrix-checks', {
+          contentType: 'application/json',
+          body: JSON.stringify({
+            overflow: layout.scrollWidth > layout.clientWidth,
+            touch: layout.shrunken,
+            primary: layout.primary,
+            axe: severe.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) })),
+          }),
+        });
+      });
+    }
+
+    for (const route of copyRoutes) {
+      test(`${route.path} has current copy and no serious accessibility violations`, async ({ page }) => {
+        if (!route.public) await loginDemo(page.request);
+        await setTheme(page.context(), theme);
+        await openRoute(page, route.path, route.ready(page));
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await checkCopyAndAccessibility(page);
+      });
+    }
+  });
 }

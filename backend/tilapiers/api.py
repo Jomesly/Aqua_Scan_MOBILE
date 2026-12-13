@@ -9,7 +9,6 @@ from pydantic import BaseModel, Field
 
 from . import auth
 from .services import Invalid, NotFound
-from .vision import board_sheet
 
 router = APIRouter(prefix="/api")
 
@@ -121,7 +120,6 @@ def system(request: Request):
     """Public: what the login page and the footer need."""
     s = request.app.state
     return {"demo": s.settings.demo, "screener": s.services.screener.info(),
-            "segmentation": "yolo-seg" if s.services.seg_model is not None else "classical (interim)",
             "demo_accounts": [{"username": "operator", "password": "operator123"}] if s.settings.demo else []}
 
 
@@ -170,7 +168,6 @@ class RoundIn(BaseModel):
     sampled_at: Optional[str] = None
     days_of_culture: Optional[float] = Field(default=None, ge=0)
     fish_count_n: Optional[int] = Field(default=None, ge=0)
-    board_mode: bool = True
     capture_condition: Optional[str] = None
     notes: Optional[str] = None
 
@@ -179,7 +176,6 @@ class RoundPatch(BaseModel):
     sampled_at: Optional[str] = None
     days_of_culture: Optional[float] = Field(default=None, ge=0)
     fish_count_n: Optional[int] = Field(default=None, ge=0)
-    board_mode: Optional[bool] = None
     capture_condition: Optional[str] = None
     notes: Optional[str] = None
 
@@ -323,19 +319,6 @@ async def restore(request: Request, file: UploadFile = File(...), _=Depends(curr
 
     seed_base(svc(request), demo=request.app.state.settings.demo)
     return {"ok": True}
-
-
-@router.get("/board.png")
-def board_png(request: Request, _=Depends(current_user)):
-    t = svc(request).thresholds()
-    return Response(board_sheet.render_png(t.board_width_cm, t.board_height_cm), media_type="image/png")
-
-
-@router.get("/board.pdf")
-def board_pdf(request: Request, _=Depends(current_user)):
-    t = svc(request).thresholds()
-    return Response(board_sheet.render_pdf(t.board_width_cm, t.board_height_cm), media_type="application/pdf",
-                    headers={"Content-Disposition": 'attachment; filename="tilapiers-sampling-board.pdf"'})
 
 
 # ------------------------------------------------------------------ evaluation / export

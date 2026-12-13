@@ -8,6 +8,7 @@ import { CriteriaList } from '../components/Assessment';
 import { cleanPondPayload, PondForm } from './Ponds';
 import { api, useResource } from '../lib/api';
 import { fmtDate, fmtNum, fmtPct } from '../lib/format';
+import { normalizeHealth } from '../lib/labels';
 
 export default function Pond() {
   const { pondId } = useParams();
@@ -139,15 +140,14 @@ export default function Pond() {
                   {rounds.map((r) => (
                     <tr key={r.id}>
                       <td><Link to={`/rounds/${r.id}`}>{fmtDate(r.sampled_at)}</Link>
-                        {r.status === 'draft' && <span className="tag">Draft</span>}
-                        {!r.board_mode && <span className="tag">No board</span>}</td>
+                        {r.status === 'draft' && <span className="tag">Draft</span>}</td>
                       <td className="num">{fmtNum(r.days_of_culture, 0)}</td>
                       <td className="num">{r.n_fish}</td>
                       <td className="num">{fmtNum(r.avg_weight_g, 0)}</td>
                       <td><HealthBadge value={r.health} /></td>
                       <td><ReadinessBadge value={r.readiness} /></td>
                       <td className="small">{r.tech_health || r.tech_readiness
-                        ? `${r.tech_health || '—'} / ${r.tech_readiness || '—'}` : <span className="subtle">not yet</span>}</td>
+                        ? `${normalizeHealth(r.tech_health) || '—'} / ${r.tech_readiness || '—'}` : <span className="subtle">not yet</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -160,7 +160,6 @@ export default function Pond() {
                 <strong>{fmtDate(r.sampled_at)}</strong>
                 <span className="subtle">{r.n_fish} fish{r.avg_weight_g != null ? ` · ${fmtNum(r.avg_weight_g, 0)} g` : ''}</span>
                 {r.status === 'draft' && <span className="tag">Draft</span>}
-                {!r.board_mode && <span className="tag">No board</span>}
               </span>
               <span className="round-row-badges"><HealthBadge value={r.health} /><ReadinessBadge value={r.readiness} /></span>
               <ChevronRight size={18} aria-hidden="true" className="round-row-chev" />

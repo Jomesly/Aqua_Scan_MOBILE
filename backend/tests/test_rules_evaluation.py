@@ -1,22 +1,22 @@
 from tilapiers.rules import evaluation
 
-LABELS = ["Normal", "Watch", "Refer to technician"]
+LABELS = ["Normal", "Watch", "Needs action"]
 
 
 def test_perfect_agreement_kappa_one():
-    pairs = [("Normal", "Normal"), ("Watch", "Watch"), ("Refer to technician", "Refer to technician")]
+    pairs = [("Normal", "Normal"), ("Watch", "Watch"), ("Needs action", "Needs action")]
     r = evaluation.agreement(pairs, LABELS)
     assert r["accuracy"] == 1.0 and r["kappa_w"] == 1.0
 
 
 def test_neighbor_disagreement_gets_partial_credit():
-    near = [("Normal", "Normal"), ("Watch", "Normal"), ("Refer to technician", "Refer to technician"), ("Watch", "Watch")]
-    far = [("Normal", "Normal"), ("Refer to technician", "Normal"), ("Refer to technician", "Refer to technician"), ("Watch", "Watch")]
+    near = [("Normal", "Normal"), ("Watch", "Normal"), ("Needs action", "Needs action"), ("Watch", "Watch")]
+    far = [("Normal", "Normal"), ("Needs action", "Normal"), ("Needs action", "Needs action"), ("Watch", "Watch")]
     assert evaluation.agreement(near, LABELS)["kappa_w"] > evaluation.agreement(far, LABELS)["kappa_w"]
 
 
 def test_refer_recall():
-    pairs = [("Refer to technician", "Refer to technician"), ("Normal", "Refer to technician"), ("Normal", "Normal")]
+    pairs = [("Needs action", "Needs action"), ("Normal", "Needs action"), ("Normal", "Normal")]
     assert evaluation.refer_recall(pairs) == 0.5
 
 

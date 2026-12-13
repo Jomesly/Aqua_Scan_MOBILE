@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS rounds (
     sampled_at TEXT NOT NULL,
     days_of_culture REAL,
     fish_count_n INTEGER,
-    board_mode INTEGER NOT NULL DEFAULT 1,
+    board_mode INTEGER NOT NULL DEFAULT 0,
     capture_condition TEXT,
     notes TEXT,
     status TEXT NOT NULL DEFAULT 'draft',
@@ -115,8 +115,31 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
         self._drop_role_check()
-        self._rename_disease_labels()
-        self.conn.commit()
+        self.migrate_legacy()
+
+    def migrate_legacy(self):
+        """Bring records written by older versions up to the current labels. Idempotent; also run after a restore."""
+        with self._lock:
+            self._rename_disease_labels()
+            self._rename_refer_label()
+            self.conn.commit()
+
+    def _rename_refer_label(self):
+        """The severe status was "Refer to technician"; it is now "Needs action". Idempotent."""
+        from .rules.health import LEGACY_REFER, REFER
+
+        self.conn.execute("UPDATE fish SET status = ? WHERE status = ?", (REFER, LEGACY_REFER))
+        self.conn.execute("UPDATE rounds SET tech_health = ? WHERE tech_health = ?", (REFER, LEGACY_REFER))
+        for table, col in (("fish", "reasons_json"), ("rounds", "snapshot_json"), ("content", "body_md")):
+            self.conn.execute(f"UPDATE {table} SET {col} = REPLACE({col}, ?, ?) WHERE {col} LIKE ?",
+                              (LEGACY_REFER, REFER, f"%{LEGACY_REFER}%"))
+        old_reasons = (("Set the fish apart until the technician checks it.", "Set the fish apart and check it closely."),
+                       ("K not measured (no scale or no weight).",
+                        "K not measured (enter the scale weight and ruler length)."))
+        for table, col in (("fish", "reasons_json"), ("rounds", "snapshot_json")):
+            for old, new in old_reasons:
+                self.conn.execute(f"UPDATE {table} SET {col} = REPLACE({col}, ?, ?) WHERE {col} LIKE ?",
+                                  (old, new, f"%{old}%"))
 
     def _drop_role_check(self):
         """Rebuild legacy users table to drop the CHECK (role IN ...) constraint. Idempotent."""

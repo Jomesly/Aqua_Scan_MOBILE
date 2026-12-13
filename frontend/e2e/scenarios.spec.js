@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { apiJSON, demoPhoto, openRoute, test } from './fixtures.js';
+import { apiJSON, demoPhotos, displayMatrix, openRoute, setTheme, test } from './fixtures.js';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -86,13 +86,9 @@ test('the account sheet exposes Profile, Theme and Log out and returns focus on 
   await expect(trigger).toBeFocused();
 });
 
-test('scan setup keeps the source and Start round above closed optional details', async ({ app }) => {
+test('scan setup keeps Start round above closed optional details', async ({ app }) => {
   const start = app.getByRole('button', { name: 'Start round' });
   await openRoute(app, '/sample', start);
-  const source = app.getByRole('radiogroup', { name: 'Photo source' });
-  await expect(source.getByRole('radio', { name: 'Sampling board' })).toBeChecked();
-  await expect(source.getByRole('radio', { name: 'No board' })).toBeVisible();
-  await expect(source).toBeInViewport({ ratio: 1 });
   await expect(start).toBeInViewport({ ratio: 1 });
   expect(await app.evaluate(() => scrollY)).toBe(0);
   const details = app.locator('details.round-details');
@@ -114,7 +110,7 @@ test('scan setup keeps the source and Start round above closed optional details'
 test('settings lists its sections and the Help pages back link returns to the list', async ({ app }) => {
   const index = app.getByRole('navigation', { name: 'Settings sections' });
   await openRoute(app, '/settings', index);
-  const labels = ['Cutoffs', 'Weight model', 'Sampling board', 'Backup & restore', 'Help pages', 'Results & accuracy'];
+  const labels = ['Cutoffs', 'Weight model', 'Backup & restore', 'Help pages', 'Results & accuracy'];
   await expect(index.getByRole('listitem')).toHaveCount(labels.length);
   for (const label of labels) await expect(index.getByRole('link', { name: label })).toBeVisible();
 
@@ -160,29 +156,66 @@ test('non-demo Ponds has one empty-state CTA and a usable menu for a long name',
   await expect(page.getByRole('menuitem', { name: 'Archive' })).toBeInViewport({ ratio: 1 });
 });
 
-test('round capture shows fresh, retake and accepted photos and announces upload status', async ({ app }) => {
-  // The seeded draft is board-on. The public demo photo lacks the required board markers.
-  const draftFish = await openDraft(app);
-  await expect(draftFish.getByText('Side A: retake needed.')).toBeVisible();
-  await expect(draftFish.getByRole('img', { name: /side A/ })).toBeVisible();
-  await expect(draftFish.getByText('Side B', { exact: true })).toBeVisible();
-
-  const start = app.getByRole('button', { name: 'Start round' });
-  await openRoute(app, '/sample', start);
-  await app.locator('.pond-pick label').filter({ hasText: 'Pond 1' }).click();
-  await app.getByText('No board', { exact: true }).click();
-  await start.click();
-  await expect(app).toHaveURL(/\/rounds\/\d+$/);
-  await expect(app.getByText('No fish yet. Add the first sampled fish.')).toBeVisible();
-  await app.getByRole('button', { name: 'Add fish' }).click();
-  const fish = app.locator('.fish-card');
-  await expect(fish.getByRole('heading', { name: 'Fish F01' })).toBeVisible();
-  await expect(fish.getByText('Tap to take photo')).toHaveCount(2);
-  const screen = app.locator('main [role="status"][aria-live="polite"]');
-  await fish.locator('input[type="file"][id$="-A"]').setInputFiles(demoPhoto);
-  await expect(screen).toContainText(/side A screened: Skin erosion \d+%\./i, { timeout: 30_000 });
-  const photo = fish.getByRole('img', { name: /side A/ });
-  await expect(photo).toHaveAttribute('src', /\/annotated$/);
-  await expect(fish.getByText('Board off: no size or weight')).toBeVisible();
-  await expect(fish.getByText(/retake needed/i)).toBeHidden();
+test('the seeded draft has a screened side and an empty side', async ({ app }) => {
+  const fish = await openDraft(app);
+  await expect(fish.getByText('Side A: retake needed.')).toHaveCount(0);
+  await expect(fish.getByRole('img', { name: /side A/ })).toHaveAttribute('src', /\/annotated$/);
+  await expect(fish.getByText('Side B', { exact: true })).toBeVisible();
 });
+
+for (const { viewport, theme } of displayMatrix) {
+  test.describe(`${viewport.width}x${viewport.height} ${theme} capture`, () => {
+    test.use({ viewport, colorScheme: theme });
+
+    test('screens both real photos and displays manual weight, length and K after blur', async ({ app }) => {
+      await setTheme(app.context(), theme);
+      const start = app.getByRole('button', { name: 'Start round' });
+      await openRoute(app, '/sample', start);
+      await expect(app.locator('html')).toHaveAttribute('data-theme', theme);
+      await app.locator('.pond-pick label').filter({ hasText: 'Pond 1' }).click();
+      await start.click();
+      await expect(app).toHaveURL(/\/rounds\/\d+$/);
+      await expect(app.getByText('No fish yet. Add the first sampled fish.')).toBeVisible();
+      await app.getByRole('button', { name: 'Add fish' }).click();
+      const fish = app.locator('.fish-card');
+      await expect(fish.getByRole('heading', { name: 'Fish F01' })).toBeVisible();
+      await expect(fish.getByText('Tap to take photo')).toHaveCount(2);
+
+      const announcement = app.locator('main [role="status"][aria-live="polite"]');
+      for (const [side, photoPath] of Object.entries(demoPhotos)) {
+        await fish.locator(`input[type="file"][id$="-${side}"]`).setInputFiles(photoPath);
+        await expect(announcement).toContainText(new RegExp(`side ${side} screened: Skin erosion \\d+%\\.`, 'i'), {
+          timeout: 30_000,
+        });
+        const photo = fish.getByRole('img', { name: new RegExp(`side ${side}`, 'i') });
+        await expect(photo).toBeVisible();
+        await expect(photo).toHaveAttribute('src', /\/annotated$/);
+        await photo.scrollIntoViewIfNeeded();
+        await expect.poll(() => photo.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+      }
+
+      const result = fish.locator('.fish-result');
+      await expect(result).toBeVisible();
+      await expect(result.locator('.badge').filter({ hasText: 'Skin erosion' }).locator('.badge-suffix')).toHaveText(/^\d+%$/);
+      await expect(result.locator('.badge').filter({ hasText: 'Needs action' })).toBeVisible();
+      await expect(result.getByText('1 of 2 photos')).toHaveCount(0);
+      await expect(result.locator('.measure')).toHaveCount(0);
+      await expect(fish.getByText(/retake needed/i)).toHaveCount(0);
+
+      await fish.getByText('Manual measurements (optional)', { exact: true }).click();
+      const weight = fish.getByRole('spinbutton', { name: 'Scale weight (g)' });
+      const length = fish.getByRole('spinbutton', { name: 'Ruler total length (cm)' });
+      await expect(weight).toHaveValue('');
+      await expect(length).toHaveValue('');
+      await weight.fill('120');
+      await weight.blur();
+      await expect(result.locator('.measure')).toContainText('120 g');
+      await length.fill('20');
+      await length.blur();
+      for (const [name, value] of [['Length', '20.0 cm'], ['Weight', '120 g'], ['K', '1.50']]) {
+        const row = result.locator('.measure > div').filter({ has: app.getByText(name, { exact: true }) });
+        await expect(row.locator('dd')).toHaveText(value);
+      }
+    });
+  });
+}

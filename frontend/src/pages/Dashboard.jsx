@@ -5,10 +5,12 @@ import { DemoTag, HealthBadge, ProvisionalTag, ReadinessBadge } from '../compone
 import { useResource } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { fmtDate, fmtNum } from '../lib/format';
+import { NEEDS_ACTION, normalizeHealth } from '../lib/labels';
 
 function PondCard({ item }) {
   const { pond, latest, drafts } = item;
-  const tone = latest?.health === 'Refer to technician' ? 'crit' : latest?.health === 'Watch' ? 'attn' : '';
+  const health = normalizeHealth(latest?.health);
+  const tone = health === NEEDS_ACTION ? 'crit' : health === 'Watch' ? 'attn' : '';
   return (
     <article className={`card pond-card ${tone}`}>
       <div className="pond-card-head">
@@ -42,9 +44,9 @@ function FarmSummary({ data }) {
   const latest = data.ponds.map((p) => p.latest).filter(Boolean);
   const biomass = latest.reduce((sum, l) => sum + (l.biomass_kg || 0), 0);
   const ready = latest.filter((l) => l.readiness === 'Ready').length;
-  const flagged = latest.filter((l) => l.health === 'Watch' || l.health === 'Refer to technician').length;
+  const flagged = latest.filter((l) => ['Watch', NEEDS_ACTION].includes(normalizeHealth(l.health))).length;
   const n = data.ponds.length;
-  const provisional = !data.thresholds_confirmed || data.weight_model?.provisional;
+  const provisional = !data.thresholds_confirmed;
   const parts = [
     `${n} ${n === 1 ? 'pond' : 'ponds'}`,
     flagged ? `${flagged} ${flagged === 1 ? 'needs' : 'need'} attention` : 'all normal',
@@ -61,12 +63,11 @@ function FarmSummary({ data }) {
         <div><dt>Ponds monitored</dt><dd>{n}</dd><dd className="foot">{latest.length} with a completed round</dd></div>
         <div><dt>Standing biomass</dt><dd>{fmtNum(biomass, 0)}<small>kg</small></dd><dd className="foot">Sum of latest estimates</dd></div>
         <div className={ready ? 'good' : ''}><dt>Ready to harvest</dt><dd>{ready}<small>of {n}</small></dd><dd className="foot">All readiness indicators met</dd></div>
-        <div className={flagged ? 'crit' : ''}><dt>Needing attention</dt><dd>{flagged}</dd><dd className="foot">{flagged ? 'Watch or Refer to technician' : 'All monitored ponds normal'}</dd></div>
+        <div className={flagged ? 'crit' : ''}><dt>Needing attention</dt><dd>{flagged}</dd><dd className="foot">{flagged ? 'Watch or Needs action' : 'All monitored ponds normal'}</dd></div>
       </dl>
       {provisional && (
         <p className="subtle farm-prov">
-          {!data.thresholds_confirmed && <>Status cutoffs are <strong>provisional</strong> until confirmed with the BFAR technician. </>}
-          {data.weight_model?.provisional && <>Weights use the <strong>provisional length–weight curve</strong> until the regression is fitted. </>}
+          {!data.thresholds_confirmed && <>Status cutoffs are <strong>provisional</strong> until confirmed with BFAR. </>}
           <Link to="/settings?tab=cutoffs" className="inline-link">Review in Settings</Link>
         </p>
       )}

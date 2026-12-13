@@ -70,7 +70,7 @@ function ErrorStat({ label, e, unit }) {
 }
 
 function WeightModelTable({ fit }) {
-  if (!fit) return <p className="muted small">No fitted model yet. Fit it in Settings → Weight model once enough fish have scale weights.</p>;
+  if (!fit) return <p className="muted small">No fitted model yet. Fitting needs fish with photo length and area, which only older rounds have.</p>;
   const rows = ['linear', 'poly'].map((k) => ({ key: k, ...fit[k] }));
   return (
     <>
@@ -102,6 +102,11 @@ export default function Evaluation() {
   if (loading && !data) return <Loading />;
   if (error && !data) return <LoadError error={error} onRetry={reload} />;
   const b = data.benchmarks;
+  const measured = [
+    ['Length vs ruler:', data.length_error, 'cm'],
+    ['Weight vs scale:', data.weight_error, 'g'],
+    ['Average weight per round:', data.avg_weight_error, 'g'],
+  ].filter(([, e]) => e?.n > 0);
 
   return (
     <div className="stack">
@@ -124,7 +129,7 @@ export default function Evaluation() {
       <Card title="Screening vs your checks" icon={Stethoscope} hint={`${data.screening.n_reviewed} fish checked. Only checked fish count. Record optional checks for a sample of Normal fish as well as flagged fish on each round's page to measure missed defects.`}>
         <div className="stats three">
           <Stat label="Accuracy (3 classes)" value={fmtPct(data.screening.accuracy, 1)} />
-          <Stat label="Recall of Refer (fish)" value={fmtPct(data.screening.fish_refer_recall, 1)} title="Share of fish where your check recorded a defect that the system referred" />
+          <Stat label="Needs-action recall (fish)" value={fmtPct(data.screening.fish_refer_recall, 1)} title="Share of fish where your check recorded a defect that the system marked Needs action" />
           <Stat label="Other / not screened" value={data.screening.other_or_unscreened} />
         </div>
         <Confusion m={data.screening} rowLabel="Screening" />
@@ -135,7 +140,7 @@ export default function Evaluation() {
           <div className="stats three">
             <Stat label="Exact agreement" value={fmtPct(data.health.accuracy, 1)} />
             <Stat label="Weighted κ" value={fmtNum(data.health.kappa_w, 3)} />
-            <Stat label="Refer recall" value={fmtPct(data.health.refer_recall, 1)} />
+            <Stat label="Needs-action recall" value={fmtPct(data.health.refer_recall, 1)} />
           </div>
           <Confusion m={data.health} />
         </Card>
@@ -149,13 +154,14 @@ export default function Evaluation() {
         </Card>
       </div>
 
-      <Card title="Measurement error" icon={Scale} hint="Image length and estimated weight against the ruler and the facility scale">
-        <div className="stack">
-          <ErrorStat label="Length vs ruler:" e={data.length_error} unit="cm" />
-          <ErrorStat label="Weight vs scale:" e={data.weight_error} unit="g" />
-          <ErrorStat label="Average weight per round:" e={data.avg_weight_error} unit="g" />
-        </div>
-      </Card>
+      {/* Photo length and weight estimates came from the sampling board; rounds without it have nothing to compare. */}
+      {measured.length > 0 && (
+        <Card title="Measurement error" icon={Scale} hint="Image length and estimated weight against the ruler and the facility scale">
+          <div className="stack">
+            {measured.map(([label, e, unit]) => <ErrorStat key={label} label={label} e={e} unit={unit} />)}
+          </div>
+        </Card>
+      )}
 
       <Card title="Image-quality retake rate" hint="Share of uploaded photographs that failed the check and had to be retaken">
         <div className="stats three">

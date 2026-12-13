@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { pbkdf2Sync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { hashPassword, verifyPassword } from './crypto.js';
 import { OfflineDatabase } from './db.js';
 import { createLocalApi, csvEscape, OFFLINE_SESSION_SETTING_KEY, OFFLINE_SESSION_STORAGE_KEY } from './localApi.js';
 import { createNodeSqliteAdapter } from './nodeSqliteAdapter.js';
 import { createMemoryPhotoStore } from './photoStore.js';
-import { SCHEMA_STATEMENTS } from './schema.js';
+import { migrateLegacy, SCHEMA_STATEMENTS } from './schema.js';
 import { seedOfflineDb } from './seed.js';
 
 const seedOptions = { iterations: 10_000 };
@@ -14,7 +15,7 @@ const operator = { username: 'operator', password: 'operator123' };
 const legacyUsers = ['caretaker', 'technician', 'admin'];
 const now = () => 1_735_689_600;
 const modelInfo = { name: 'test-screener', available: true };
-const refer = 'Refer to technician';
+const refer = 'Needs action';
 
 async function seededDb(t) {
   const db = new OfflineDatabase(createNodeSqliteAdapter(':memory:'), { now });
@@ -76,10 +77,96 @@ test('offline seed preserves stored users and edits and uses salted PBKDF2-SHA25
   assert.deepEqual(await db.all(contentSql), content);
 });
 
+// Help copies seeded by 55a0a16 (sampling board era), shared with the backend tests.
+const legacySeed = (name) => readFileSync(new URL(`../../../backend/tests/legacy_seed/${name}`, import.meta.url), 'utf8')
+  .replaceAll('\r\n', '\n');
+
+for (const origin of ['server', 'offline']) {
+  test(`offline seed replaces unedited ${origin} legacy help and preserves edited pages`, async (t) => {
+    const db = await seededDb(t);
+    const contentSql = 'SELECT key, title, body_md FROM content ORDER BY key';
+    const originals = await db.all(contentSql);
+    for (const key of ['faqs', 'about']) {
+      await db.run('UPDATE content SET title = ?, body_md = ? WHERE key = ?', ['Legacy help', legacySeed(`${origin}_${key}.md`), key]);
+    }
+    await db.initSchema(); // the label migration runs before seeding, as on app start
+    await seedOfflineDb(db, seedOptions);
+    assert.deepEqual(await db.all(contentSql), originals);
+
+    const editedLegacy = `${legacySeed(`${origin}_faqs.md`)}\n\nOur pond 3 notes.`;
+    await db.run('UPDATE content SET title = ?, body_md = ? WHERE key = ?', ['Our FAQ', editedLegacy, 'faqs']);
+    await db.initSchema();
+    await seedOfflineDb(db, seedOptions);
+    assert.deepEqual(await db.one("SELECT title, body_md FROM content WHERE key = 'faqs'"), {
+      title: 'Our FAQ', body_md: editedLegacy.replaceAll('Refer to technician', 'Needs action'),
+    });
+  });
+}
+
+test('offline seed keeps an edited FAQ and swaps only the legacy label', async (t) => {
+  const db = await seededDb(t);
+
+  await db.run('UPDATE content SET title = ?, body_md = ? WHERE key = ?', [
+    'My edited FAQ', 'Refer to technician after checking the log.', 'faqs',
+  ]);
+  await db.initSchema();
+  await seedOfflineDb(db, seedOptions);
+  assert.deepEqual(await db.one("SELECT title, body_md FROM content WHERE key = 'faqs'"), {
+    title: 'My edited FAQ', body_md: 'Needs action after checking the log.',
+  });
+});
+
+test('offline initSchema migrates old health labels and preserves completed measurements across repeated migrations', async (t) => {
+  const db = await seededDb(t);
+  const { request } = testApi(db);
+  await login(request);
+  const pond = await request('POST', '/api/ponds', { name: 'Legacy pond' });
+  const round = await request('POST', '/api/rounds', { pond_id: pond.id });
+  const fish = await request('POST', `/api/rounds/${round.id}/fish`, {});
+  const legacy = 'Refer to technician';
+  await db.update('rounds', round.id, {
+    board_mode: 1, status: 'completed', tech_health: legacy,
+    snapshot_json: JSON.stringify({
+      health: { status: legacy }, summary: { status_counts: { [legacy]: 1 }, avg_weight_g: 158.5 },
+    }),
+  });
+  await db.update('fish', fish.id, {
+    status: legacy, length_cm: 21.5, area_cm2: 82, est_weight_g: 158.5, k: 1.595,
+    reasons_json: JSON.stringify([`${legacy} for a closer check.`, 'Set the fish apart until the technician checks it.']),
+  });
+  await db.setSetting('thresholds', { board_width_cm: 38, board_height_cm: 26, target_weight_g: 345 });
+  await db.run("UPDATE content SET body_md = ? WHERE key = 'about'", [`${legacy} or review the log.`]);
+
+  await db.initSchema();
+  const reopened = await request('GET', `/api/rounds/${round.id}`);
+  assert.equal(reopened.status, 'completed');
+  assert.equal(reopened.board_mode, true);
+  assert.equal(reopened.tech_health, 'Needs action');
+  assert.deepEqual(reopened.assessment, {
+    health: { status: 'Needs action' }, summary: { status_counts: { 'Needs action': 1 }, avg_weight_g: 158.5 },
+  });
+  const [stored] = reopened.fish;
+  assert.equal(stored.status, 'Needs action');
+  assert.deepEqual(stored.reasons, ['Needs action for a closer check.', 'Set the fish apart and check it closely.']);
+  assert.deepEqual([stored.length_cm, stored.area_cm2, stored.est_weight_g, stored.k], [21.5, 82, 158.5, 1.595]);
+  assert.equal((await db.one("SELECT body_md FROM content WHERE key = 'about'")).body_md, 'Needs action or review the log.');
+  const { values } = await request('GET', '/api/thresholds');
+  assert.equal(values.target_weight_g, 345);
+  assert.equal(Object.keys(values).some((key) => key.startsWith('board_')), false);
+
+  const queries = ['SELECT * FROM rounds', 'SELECT * FROM fish', 'SELECT * FROM content', 'SELECT * FROM settings'];
+  const snapshot = await Promise.all(queries.map((sql) => db.all(sql)));
+  for (let i = 0; i < 2; i += 1) {
+    await migrateLegacy(db);
+    assert.deepEqual(await Promise.all(queries.map((sql) => db.all(sql))), snapshot);
+  }
+});
+
 test('offline operator login, me, and profile return a user without a role', async (t) => {
   const { request, storage } = testApi(await seededDb(t));
   const system = await request('GET', '/api/system');
   assert.equal(system.demo, true);
+  assert.equal(Object.hasOwn(system, 'segmentation'), false);
   assert.deepEqual(system.demo_accounts, [operator]);
   await assert.rejects(request('GET', '/api/dashboard'), { status: 401 });
   await assert.rejects(request('POST', '/api/auth/login', { ...operator, password: 'wrong' }), { status: 401 });
@@ -349,28 +436,36 @@ test('offline operator captures two sides, records verified labels, and exports 
   const rawBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
   const annotatedBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xfe, 0x00, 0x02, 0xff, 0xd9]);
   const detections = [
-    { top: { cls: 'Healthy', conf: 0.95 }, length_cm: 24, area_cm2: 120 },
-    { top: { cls: 'Skin erosion', conf: 0.78 }, length_cm: 24.4, area_cm2: 124 },
+    { top: { cls: 'Healthy', conf: 0.95 }, reasons: ['Quality note: Photo is too dark.'] },
+    { top: { cls: 'Skin erosion', conf: 0.78 }, reasons: [] },
   ];
   const processPhoto = t.mock.fn(async ({ annotatedPath }) => {
     await photoStore.savePhoto(annotatedPath, annotatedBytes);
-    return { ok: true, annotated: true, ...detections.shift() };
+    return { ok: true, annotated: true, board: null, outline: null, length_cm: null, area_cm2: null, ...detections.shift() };
   });
   const { request, fetchBlob } = testApi(db, { photoStore, processPhoto });
 
   await login(request);
   const pond = await request('POST', '/api/ponds', { name: 'Offline QA pond', stocked_count: 100 });
   const round = await request('POST', '/api/rounds', {
-    pond_id: pond.id, sampled_at: '2025-01-01', days_of_culture: 120,
+    pond_id: pond.id, sampled_at: '2025-01-01', days_of_culture: 120, board_mode: true,
   });
   assert.equal(round.status, 'draft');
   assert.equal(round.created_by, 'operator');
-  const fish = await request('POST', `/api/rounds/${round.id}/fish`, { scale_weight_g: 200, ruler_length_cm: 24 });
+  assert.equal(round.board_mode, false);
+  assert.equal((await db.one('SELECT board_mode FROM rounds WHERE id = ?', [round.id])).board_mode, 0);
+  const edited = await request('PATCH', `/api/rounds/${round.id}`, { board_mode: true, notes: 'Checked' });
+  assert.equal(edited.board_mode, false);
+  await db.update('rounds', round.id, { board_mode: 1 });
+  assert.equal((await request('PATCH', `/api/rounds/${round.id}`, { board_mode: false })).board_mode, true);
+  const fish = await request('POST', `/api/rounds/${round.id}/fish`, {});
   assert.equal(fish.status, 'Not screened');
 
   const form = new FormData();
   form.append('file', new Blob([rawBytes], { type: 'image/jpeg' }), 'fish.jpg');
   const sideA = await request('POST', `/api/fish/${fish.id}/photos/A`, form);
+  assert.equal(sideA.photo.ok, true);
+  assert.deepEqual(sideA.photo.reasons, ['Quality note: Photo is too dark.']);
   assert.equal(sideA.fish.cls, 'Healthy');
   assert.equal(sideA.fish.status, 'Normal');
   const sideB = await request('POST', `/api/fish/${fish.id}/photos/B`, form);
@@ -378,24 +473,26 @@ test('offline operator captures two sides, records verified labels, and exports 
   assert.equal(merged.sides, 2);
   assert.equal(merged.cls, 'Skin erosion');
   assert.equal(merged.conf, 0.78);
-  assert.equal(merged.length_cm, 24.2);
-  assert.equal(merged.area_cm2, 122);
-  assert.equal(merged.est_weight_g, 199.8);
-  assert.equal(merged.k, 1.41);
+  assert.equal(merged.length_cm, null);
+  assert.equal(merged.area_cm2, null);
+  assert.equal(merged.est_weight_g, null);
+  assert.equal(merged.k, null);
+  const weighed = await request('PATCH', `/api/fish/${fish.id}`, { scale_weight_g: 200 });
+  assert.equal(weighed.k, null);
+  const measured = await request('PATCH', `/api/fish/${fish.id}`, { ruler_length_cm: 24 });
+  assert.equal(measured.k, 1.447);
+  assert.equal(measured.status, 'Needs action');
   assert.equal(merged.status, refer);
 
   assert.equal(processPhoto.mock.callCount(), 2);
   for (const [index, { photo }] of [sideA, sideB].entries()) {
-    const [{ photoPath, annotatedPath, boardMode, boardWidthCm, boardHeightCm, detConf }] = (
-      processPhoto.mock.calls[index].arguments
-    );
+    const [options] = processPhoto.mock.calls[index].arguments;
+    const { photoPath, annotatedPath } = options;
     const side = index === 0 ? 'A' : 'B';
     assert.equal(photo.side, side);
     assert.match(photoPath, new RegExp(`^uploads/round_${round.id}/fish_${fish.id}_${side}_\\d+\\.jpg$`));
     assert.equal(annotatedPath, photoPath.replace(/\.jpg$/, '_annotated.jpg'));
-    assert.deepEqual({ boardMode, boardWidthCm, boardHeightCm, detConf }, {
-      boardMode: true, boardWidthCm: 32, boardHeightCm: 20, detConf: 0.25,
-    });
+    assert.deepEqual(options, { photoPath, annotatedPath, detConf: 0.25 });
     for (const [kind, bytes] of [['raw', rawBytes], ['annotated', annotatedBytes]]) {
       const blob = await fetchBlob(`/api/photos/${photo.id}/${kind}`);
       assert.ok(blob instanceof Blob);
@@ -407,6 +504,7 @@ test('offline operator captures two sides, records verified labels, and exports 
   const completed = await request('POST', `/api/rounds/${round.id}/complete`);
   assert.equal(completed.status, 'completed');
   assert.equal(completed.assessment.health.status, refer);
+  assert.equal(completed.assessment.summary.avg_weight_g, 200);
   assert.equal(completed.assessment.readiness.status, 'Not Ready');
 
   const review = await request('POST', `/api/fish/${fish.id}/review`, { signs: 'erosion', note: 'Erosion confirmed' });
@@ -426,7 +524,7 @@ test('offline operator captures two sides, records verified labels, and exports 
   assert.equal(summary.pond.id, pond.id);
   assert.equal(summary.latest.id, round.id);
   assert.equal(summary.latest.health, refer);
-  assert.equal(summary.latest.avg_weight_g, 199.8);
+  assert.equal(summary.latest.avg_weight_g, 200);
   assert.deepEqual(summary.drafts, []);
 
   const evaluation = await request('GET', '/api/evaluation?include_demo=false');
@@ -437,8 +535,8 @@ test('offline operator captures two sides, records verified labels, and exports 
   assert.equal(evaluation.screening.n_reviewed, 1);
   assert.equal(evaluation.screening.accuracy, 1);
   assert.equal(evaluation.screening.fish_refer_recall, 1);
-  assert.deepEqual(evaluation.length_error, { n: 1, mae: 0.2, rmse: 0.2, mare: 0.83 });
-  assert.deepEqual(evaluation.weight_error, { n: 1, mae: 0.2, rmse: 0.2, mare: 0.1 });
+  assert.deepEqual(evaluation.length_error, { n: 0, mae: null, rmse: null, mare: null });
+  assert.deepEqual(evaluation.weight_error, { n: 0, mae: null, rmse: null, mare: null });
   assert.deepEqual(evaluation.retakes, { total: 2, failed: 0, rate: 0 });
 
   const otherRound = await request('POST', '/api/rounds', { pond_id: pond.id, sampled_at: '2025-01-02' });
@@ -455,7 +553,9 @@ test('offline operator captures two sides, records verified labels, and exports 
   assert.equal(fields.code, fish.code);
   assert.equal(fields.cls, 'Skin erosion');
   assert.equal(fields.conf, '0.78');
-  assert.equal(fields.est_weight_g, '199.8');
+  assert.equal(fields.est_weight_g, '');
+  assert.equal(fields.scale_weight_g, '200');
+  assert.equal(fields.ruler_length_cm, '24');
   assert.equal(fields.tech_signs, 'erosion');
   assert.equal(fields.tech_note, 'Erosion confirmed');
 });

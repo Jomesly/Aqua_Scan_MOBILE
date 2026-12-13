@@ -222,7 +222,7 @@ export function readiness(weightsG, meanK, daysOfCulture, growth, pondHealth, t 
   }
   notes.push(
     'The status describes the pond at this round. It is not a harvest-date forecast; '
-    + 'the harvest decision stays with the caretaker and the technician.',
+    + 'the harvest decision stays with the caretaker.',
   );
 
   return { status, criteria, met, size, notes };

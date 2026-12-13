@@ -1,8 +1,8 @@
 """Single source of truth for every rule cutoff (paper Table 14).
 
-Every value is PROVISIONAL until the administrator records that it was confirmed
-with the BFAR technician. The paper leaves them as "[to be set with the BFAR
-technician]"; these defaults only let the prototype run. They are editable in
+Every value is PROVISIONAL until the operator records that it was confirmed
+with BFAR. The paper leaves them to be set with BFAR; these defaults only let
+the prototype run. They are editable in
 Maintenance and stored in the database with a dated change history.
 """
 
@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, fields
 class Thresholds:
     # --- Disease screening / Health status --------------------------------------
     det_conf: float = 0.25  # minimum confidence for a screening result to be accepted
-    referral_conf: float = 0.50  # skin erosion / red sores at or above -> Refer to technician
+    referral_conf: float = 0.50  # skin erosion / red sores at or above -> Needs action
     k_min: float = 0.9  # Flores-Garcia et al. (2022): K below 0.9 usually means emaciation
     k_max: float = 2.0
     pond_watch_share: float = 0.10  # share of fish Watch/Refer -> pond Watch
@@ -35,10 +35,6 @@ class Thresholds:
     lw_b: float = 3.0
     weight_fit_min_fish: int = 10
 
-    # --- Sampling board (inner rectangle between the marker corners) ----------
-    board_width_cm: float = 32.0  # fits A3 landscape with the markers
-    board_height_cm: float = 20.0
-
     def to_dict(self):
         return asdict(self)
 
@@ -55,8 +51,7 @@ class Thresholds:
 
 FRACTIONS = ("det_conf", "referral_conf", "pond_watch_share", "pond_refer_share", "min_screened_share",
              "approaching_share", "ready_share", "max_cv")
-POSITIVE = ("k_min", "k_max", "target_weight_g", "min_sgr", "culture_days_min", "culture_days_max", "lw_a", "lw_b",
-            "board_width_cm", "board_height_cm")
+POSITIVE = ("k_min", "k_max", "target_weight_g", "min_sgr", "culture_days_min", "culture_days_max", "lw_a", "lw_b")
 MIN_INT = {"growth_poly_min_rounds": 3, "weight_fit_min_fish": 3}
 
 GROUPS = {
@@ -65,7 +60,6 @@ GROUPS = {
     "harvest": ["target_weight_g", "approaching_share", "ready_share", "max_cv", "min_sgr",
                 "culture_days_min", "culture_days_max", "growth_poly_min_rounds"],
     "weight": ["lw_a", "lw_b", "weight_fit_min_fish"],
-    "board": ["board_width_cm", "board_height_cm"],
 }
 
 LABELS = {
@@ -87,6 +81,4 @@ LABELS = {
     "lw_a": "Provisional length-weight a",
     "lw_b": "Provisional length-weight b",
     "weight_fit_min_fish": "Fish needed to fit the weight model",
-    "board_width_cm": "Board inner width (cm)",
-    "board_height_cm": "Board inner height (cm)",
 }

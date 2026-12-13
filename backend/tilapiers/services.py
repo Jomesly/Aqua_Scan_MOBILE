@@ -15,6 +15,7 @@ from pathlib import Path
 import cv2
 
 from . import auth
+from .db import Database
 from .rules import evaluation as ev
 from .rules import harvest, health, weight
 from .rules.thresholds import FRACTIONS, GROUPS, LABELS, MIN_INT, POSITIVE, Thresholds
@@ -45,12 +46,16 @@ def _days_between(start_iso, end_iso):
         return None
 
 
+def _first(*values):
+    """The first value that is not None: a manual measurement wins over a photo estimate."""
+    return next((v for v in values if v is not None), None)
+
+
 class Services:
-    def __init__(self, db, settings, screener, seg_model=None):
+    def __init__(self, db, settings, screener):
         self.db = db
         self.settings = settings
         self.screener = screener
-        self.seg_model = seg_model
         settings.uploads_dir.mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------------ cutoffs
@@ -90,8 +95,6 @@ class Services:
             raise Invalid("The Approaching share cannot be above the Ready share.")
         if new.pond_watch_share > new.pond_refer_share:
             raise Invalid("The pond Watch share cannot be above the pond Refer share.")
-        if min(new.board_width_cm, new.board_height_cm) <= 0:
-            raise Invalid("Board size must be positive.")
         diff = {k: [getattr(old, k), getattr(new, k)] for k in merged if getattr(old, k) != getattr(new, k)}
         self.db.set_setting("thresholds", new.to_dict())
         if confirmed is not None:
@@ -193,7 +196,7 @@ class Services:
             "pond_id": pond_id, "sampled_at": sampled_at,
             "days_of_culture": float(doc) if doc not in (None, "") else None,
             "fish_count_n": data.get("fish_count_n") or pond.get("stocked_count"),
-            "board_mode": int(bool(data.get("board_mode", True))),
+            "board_mode": 0,  # no sampling board: every photo is screened directly
             "capture_condition": data.get("capture_condition"), "notes": data.get("notes"),
             "created_by": user, "source": source})
         return self.get_round(rid)
@@ -220,12 +223,7 @@ class Services:
             raise Invalid("A completed round cannot be edited.")
         values = {k: data[k] for k in ("sampled_at", "days_of_culture", "fish_count_n", "capture_condition", "notes")
                   if k in data}
-        if "board_mode" in data:
-            values["board_mode"] = int(bool(data["board_mode"]))
         self.db.update("rounds", round_id, values)
-        if "board_mode" in data:
-            for f in self.db.all("SELECT id FROM fish WHERE round_id = ?", (round_id,)):
-                self.reprocess_fish(f["id"])
         return self.get_round(round_id)
 
     def delete_round(self, round_id):
@@ -290,6 +288,8 @@ class Services:
                         raise Invalid("Weight and length must be positive.")
                 values[k] = None if v == "" else v
         self.db.update("fish", fish_id, values)
+        if f["source"] == "real":
+            self._derive(fish_id)  # weight, length and K now come from these manual values
         return self.get_fish(fish_id)
 
     def delete_fish(self, fish_id):
@@ -341,7 +341,7 @@ class Services:
         raw = d / f"fish{fish_id}_{side}_{stamp}.jpg"
         ann = d / f"fish{fish_id}_{side}_{stamp}_annotated.jpg"
         cv2.imwrite(str(raw), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
-        result = pipeline.process_photo(img, r["board_mode"], self.thresholds(), self.screener, self.seg_model, ann)
+        result = pipeline.process_photo(img, self.thresholds(), self.screener, ann)
         self.db.run("UPDATE photos SET current = 0 WHERE fish_id = ? AND side = ?", (fish_id, side))
         pid = self.db.insert("photos", {"fish_id": fish_id, "side": side, "path": str(raw),
                                         "annotated_path": str(ann) if result["annotated"] else None,
@@ -351,7 +351,7 @@ class Services:
         return {"photo": photo, "fish": fish}
 
     def reprocess_fish(self, fish_id):
-        """Re-run the pipeline over the stored photos (after a board-mode or cutoff change)."""
+        """Merge the stored photo results of a fish and derive its status."""
         f = self.db.one("SELECT * FROM fish WHERE id = ?", (fish_id,))
         photos = self.db.all("SELECT * FROM photos WHERE fish_id = ? AND current = 1", (fish_id,))
         results = [json.loads(p["result_json"]) for p in photos]
@@ -366,8 +366,9 @@ class Services:
         t = t or self.thresholds()
         model = model or self.active_weight_model()
         f = self.db.one("SELECT * FROM fish WHERE id = ?", (fish_id,))
+        # Photo length/area exist only on rounds from the sampling-board era; new rounds are measured by hand.
         w = weight.predict(model, f["length_cm"], f["area_cm2"])
-        k = health.condition_factor(w, f["length_cm"])
+        k = health.condition_factor(_first(f["scale_weight_g"], w), _first(f["ruler_length_cm"], f["length_cm"]))
         st = health.fish_status(f["cls"], f["conf"], k, t)
         self.db.update("fish", fish_id, {"est_weight_g": round(w, 1) if w is not None else None,
                                          "k": round(k, 3) if k is not None else None,
@@ -381,7 +382,8 @@ class Services:
     def photo_file(self, photo_id, kind):
         p = self.db.one("SELECT * FROM photos WHERE id = ?", (photo_id,))
         path = p and (p["annotated_path"] if kind == "annotated" else p["path"])
-        if not path or not Path(path).exists():
+        # Stored paths can come from a restored backup: only serve files inside the uploads folder.
+        if not path or self.settings.uploads_dir.resolve() not in Path(path).resolve().parents or not Path(path).exists():
             raise NotFound("Photo not found")
         return path
 
@@ -392,7 +394,7 @@ class Services:
         fish = self.db.all("SELECT * FROM fish WHERE round_id = ?", (round_id,))
         pond = self.get_pond(r["pond_id"])
         h = health.pond_status([f["status"] for f in fish], t)
-        weights = [f["est_weight_g"] for f in fish if f["est_weight_g"] is not None]
+        weights = [w for w in (_first(f["scale_weight_g"], f["est_weight_g"]) for f in fish) if w is not None]
         ks = [f["k"] for f in fish if f["k"] is not None]
         mean_k = round(sum(ks) / len(ks), 3) if ks else None
         size = harvest.size_stats(weights, t)
@@ -642,11 +644,15 @@ class Services:
                     raise Invalid("The backup database has no users table.")
                 if not src.execute("SELECT 1 FROM users WHERE active = 1").fetchone():
                     raise Invalid("The backup has no active user.")
-                with self.db._lock:
-                    src.backup(self.db.conn)
-                    self.db._drop_role_check()
             finally:
                 src.close()
+            # Bring the staged copy up to the current schema and labels first, so a failure leaves live data intact.
+            staged = Database(Path(tmp) / "tilapiers.db")
+            try:
+                with self.db._lock:
+                    staged.conn.backup(self.db.conn)
+            finally:
+                staged.close()
         uploads = self.settings.uploads_dir
         shutil.rmtree(uploads, ignore_errors=True)
         uploads.mkdir(parents=True, exist_ok=True)

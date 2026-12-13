@@ -1,11 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import {
-  DEFAULT_BOARD_HEIGHT_CM,
-  DEFAULT_BOARD_WIDTH_CM,
-  DEFAULT_DET_CONF,
-  MAX_BOARD_CM,
-  MODEL_CLASSES,
-} from './visionPostProcess.js';
+import { DEFAULT_DET_CONF, MODEL_CLASSES } from './visionPostProcess.js';
 
 export const AQUA_VISION_MODEL_NAME = 'yolov8s_best';
 
@@ -31,6 +25,7 @@ function defaultIsNative() {
 
 /**
  * Validate and normalize `processPhoto` arguments before crossing the native bridge.
+ * Every photo is screened directly (there is no sampling board); unknown options are dropped.
  */
 export function normalizeProcessPhotoOptions(options) {
   if (!options || typeof options !== 'object') {
@@ -48,29 +43,13 @@ export function normalizeProcessPhotoOptions(options) {
     throw new TypeError('File paths must not contain NUL bytes.');
   }
 
-  const boardMode = options.boardMode === undefined ? true : Boolean(options.boardMode);
-  const boardWidthCm = options.boardWidthCm === undefined ? DEFAULT_BOARD_WIDTH_CM : Number(options.boardWidthCm);
-  const boardHeightCm = options.boardHeightCm === undefined ? DEFAULT_BOARD_HEIGHT_CM : Number(options.boardHeightCm);
   const detConf = options.detConf === undefined ? DEFAULT_DET_CONF : Number(options.detConf);
 
-  if (!Number.isFinite(boardWidthCm) || boardWidthCm <= 0 || boardWidthCm > MAX_BOARD_CM) {
-    throw new RangeError(`boardWidthCm must be a finite number in (0, ${MAX_BOARD_CM}].`);
-  }
-  if (!Number.isFinite(boardHeightCm) || boardHeightCm <= 0 || boardHeightCm > MAX_BOARD_CM) {
-    throw new RangeError(`boardHeightCm must be a finite number in (0, ${MAX_BOARD_CM}].`);
-  }
   if (!Number.isFinite(detConf) || detConf <= 0 || detConf > 1) {
     throw new RangeError('detConf must be a finite number in (0, 1].');
   }
 
-  return {
-    photoPath,
-    annotatedPath,
-    boardMode,
-    boardWidthCm,
-    boardHeightCm,
-    detConf,
-  };
+  return { photoPath, annotatedPath, detConf };
 }
 
 /**

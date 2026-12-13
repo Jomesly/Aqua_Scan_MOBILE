@@ -1,14 +1,15 @@
 """Fish Health Monitoring rules (paper Figure 11, steps 1-3).
 
 Screening flags visible skin defects (skin erosion, red sores); it does not name
-a disease and is not a diagnosis. A flagged fish is referred to the technician.
+a disease and is not a diagnosis. A flagged fish needs action: set it apart and check it.
 """
 
 from .thresholds import Thresholds
 
 NORMAL = "Normal"
 WATCH = "Watch"
-REFER = "Refer to technician"
+REFER = "Needs action"
+LEGACY_REFER = "Refer to technician"  # label stored by older versions; migrated on open
 UNSCREENED = "Not screened"
 INSUFFICIENT = "Insufficient data"
 HEALTHY = "Healthy"
@@ -39,7 +40,7 @@ def fish_status(cls, conf, k, t=Thresholds()):
         if conf is not None and conf >= t.referral_conf:
             status = REFER
             reasons.append(f"{seen} flagged at {conf:.0%} confidence (referral cutoff "
-                           f"{t.referral_conf:.0%}). Set the fish apart until the technician checks it.")
+                           f"{t.referral_conf:.0%}). Set the fish apart and check it closely.")
         else:
             status = WATCH
             reasons.append(f"Possible {seen}, below the referral cutoff.")
@@ -47,7 +48,7 @@ def fish_status(cls, conf, k, t=Thresholds()):
         status = NORMAL
         reasons.append("No visible defect flagged.")
     if k is None:
-        reasons.append("K not measured (no scale or no weight).")
+        reasons.append("K not measured (enter the scale weight and ruler length).")
     elif k < t.k_min or k > t.k_max:
         if status == NORMAL:
             status = WATCH

@@ -1,4 +1,4 @@
-"""Evaluation metrics: status agreement with the technician and measurement error."""
+"""Evaluation metrics: status agreement with the operator's own checks and measurement error."""
 
 import math
 
@@ -6,7 +6,7 @@ import numpy as np
 
 
 def agreement(pairs, labels):
-    """``pairs`` = [(system, technician)]. Linear-weighted Cohen's kappa for ordered statuses."""
+    """``pairs`` = [(system, operator check)]. Linear-weighted Cohen's kappa for ordered statuses."""
     pairs = [(s, t) for s, t in pairs if s in labels and t in labels]
     k = len(labels)
     idx = {lab: i for i, lab in enumerate(labels)}
@@ -25,7 +25,7 @@ def agreement(pairs, labels):
             "matrix": m.astype(int).tolist(), "labels": labels}
 
 
-def refer_recall(pairs, refer="Refer to technician"):
+def refer_recall(pairs, refer="Needs action"):
     tech_refer = [(s, t) for s, t in pairs if t == refer]
     if not tech_refer:
         return None
