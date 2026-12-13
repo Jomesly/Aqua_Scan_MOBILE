@@ -1,20 +1,20 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom';
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import './styles.css';
-import Shell, { RoleGate } from './components/Shell';
+import Shell from './components/Shell';
 import { ToastProvider } from './components/ui';
-import { AuthProvider, can } from './lib/auth';
+import { AuthProvider } from './lib/auth';
 import { initAndroidBackButton } from './lib/mobile';
 import Login from './pages/Login';
 import Landing from './pages/Landing';
 import Dashboard from './pages/Dashboard';
+import Ponds from './pages/Ponds';
 import Pond from './pages/Pond';
 import NewRound from './pages/NewRound';
 import Round from './pages/Round';
-import Review from './pages/Review';
 import Evaluation from './pages/Evaluation';
 import Maintenance from './pages/Maintenance';
 import ContentPage from './pages/ContentPage';
@@ -29,12 +29,14 @@ const router = createBrowserRouter([
     element: <Shell />,
     children: [
       { index: true, element: <Dashboard /> },
+      { path: 'ponds', element: <Ponds /> },
       { path: 'ponds/:pondId', element: <Pond /> },
-      { path: 'sample', element: <RoleGate allow={can.sample}><NewRound /></RoleGate> },
+      { path: 'sample', element: <NewRound /> },
       { path: 'rounds/:roundId', element: <Round /> },
-      { path: 'review', element: <RoleGate allow={can.review}><Review /></RoleGate> },
-      { path: 'evaluation', element: <RoleGate allow={can.evaluate}><Evaluation /></RoleGate> },
-      { path: 'maintenance', element: <RoleGate allow={can.admin}><Maintenance /></RoleGate> },
+      { path: 'review', element: <Navigate to="/" replace /> },
+      { path: 'evaluation', element: <Evaluation /> },
+      { path: 'settings', element: <Maintenance /> },
+      { path: 'maintenance', element: <Navigate to="/settings" replace /> },
       { path: 'faqs', element: <ContentPage contentKey="faqs" /> },
       { path: 'about', element: <ContentPage contentKey="about" /> },
       { path: 'profile', element: <Profile /> },

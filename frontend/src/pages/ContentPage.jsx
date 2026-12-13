@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { Card, LoadError, Loading } from '../components/ui';
 import Markdown from '../components/Markdown';
 import { useResource } from '../lib/api';
@@ -14,7 +15,7 @@ export default function ContentPage({ contentKey }) {
         <h1>{data.title}</h1>
       </div>
       <Card><Markdown text={data.body_md} /></Card>
-      <p className="subtle">Last updated {fmtDateTime(data.updated_at)}. Administrators can edit this page in Maintenance.</p>
+      <p className="subtle">Last updated {fmtDateTime(data.updated_at)}. <Link to="/settings?tab=content">Edit this page in Settings.</Link></p>
     </div>
   );
 }

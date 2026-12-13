@@ -4,7 +4,7 @@ import { ArrowLeft, ChevronDown, ChevronUp, Cpu, LogIn, RotateCcw, Scale, Server
 import { FishMark, ThemeToggle } from '../components/Shell';
 import { Button, Field, Notice } from '../components/ui';
 import { probeServerConnection } from '../lib/api';
-import { ROLE_LABEL, useAuth } from '../lib/auth';
+import { useAuth } from '../lib/auth';
 import { isNativePlatform } from '../lib/mobile';
 import {
   clearStoredServerUrl,
@@ -145,8 +145,8 @@ export default function Login() {
             <h1>Log in</h1>
             <p className="muted login-lede">
               {offlineActive
-                ? 'Running 100% offline with on-device AI. Sign in with a local account.'
-                : 'Use the account your administrator set up for you.'}
+                ? 'Running 100% offline with on-device AI. Sign in with your operator account.'
+                : 'Sign in with your operator account.'}
             </p>
           </div>
           <form onSubmit={submit} className="stack" noValidate>
@@ -214,15 +214,14 @@ export default function Login() {
 
           {system?.demo_accounts?.length > 0 && (
             <div className="demo-accounts">
-              <p className="subtle">Demo accounts. Tap one to fill in the form:</p>
-              <div className="row wrap">
-                {system.demo_accounts.map((a) => (
-                  <button key={a.username} type="button" className="btn sm"
-                    onClick={() => setForm({ username: a.username, password: a.password })}>
-                    {ROLE_LABEL[a.role]}
-                  </button>
-                ))}
-              </div>
+              <p className="subtle">Demo mode. Tap below to fill in the demo operator account:</p>
+              <button
+                type="button"
+                className="btn block"
+                onClick={() => setForm({ username: system.demo_accounts[0].username, password: system.demo_accounts[0].password })}
+              >
+                Use demo account
+              </button>
             </div>
           )}
         </div>

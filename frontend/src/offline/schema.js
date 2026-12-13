@@ -7,7 +7,7 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
     full_name TEXT,
-    role TEXT NOT NULL CHECK (role IN ('caretaker', 'technician', 'admin')),
+    role TEXT NOT NULL DEFAULT 'operator',
     pw_hash TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1,
     created_at REAL NOT NULL
@@ -119,3 +119,46 @@ export const ALLOWED_TABLES = new Set([
   'photos',
   'content',
 ]);
+
+const USERS_ROLE_CHECK_RE = /CHECK\s*\(\s*role\s+IN/i;
+
+/**
+ * Rebuild a legacy `users` table that still has `CHECK (role IN ...)` inside
+ * one transaction, setting all existing rows' `role` to `'operator'`. Idempotent.
+ */
+export async function migrateSchema(db) {
+  const row = await db.one(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'",
+  );
+  if (!row || !USERS_ROLE_CHECK_RE.test(row.sql || '')) {
+    return false;
+  }
+  await db.transaction([
+    {
+      sql: `CREATE TABLE users_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE,
+        full_name TEXT,
+        role TEXT NOT NULL DEFAULT 'operator',
+        pw_hash TEXT NOT NULL,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at REAL NOT NULL
+      )`,
+      params: [],
+    },
+    {
+      sql: "INSERT INTO users_new (id, username, full_name, role, pw_hash, active, created_at) "
+        + "SELECT id, username, full_name, 'operator', pw_hash, active, created_at FROM users",
+      params: [],
+    },
+    {
+      sql: 'DROP TABLE users',
+      params: [],
+    },
+    {
+      sql: 'ALTER TABLE users_new RENAME TO users',
+      params: [],
+    },
+  ]);
+  return true;
+}

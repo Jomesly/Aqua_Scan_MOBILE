@@ -6,7 +6,7 @@
  */
 
 import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite';
-import { ALLOWED_TABLES, SCHEMA_STATEMENTS } from './schema.js';
+import { ALLOWED_TABLES, migrateSchema, SCHEMA_STATEMENTS } from './schema.js';
 
 const COLUMN_RE = /^[a-z_][a-z0-9_]*$/;
 const NO_CREATED_AT_TABLES = new Set(['settings', 'content', 'threshold_history']);
@@ -38,6 +38,12 @@ export class OfflineDatabase {
     for (const stmt of SCHEMA_STATEMENTS) {
       await this.adapter.exec(stmt);
     }
+    await migrateSchema(this);
+  }
+
+  async transaction(statements) {
+    if (!Array.isArray(statements) || statements.length === 0) return;
+    await this.adapter.transaction(statements);
   }
 
   async all(sql, params = []) {
@@ -126,6 +132,14 @@ export async function createCapacitorSqliteAdapter({ dbName = 'aquascan_offline'
     async run(sql, params = []) {
       const res = await conn.run(sql, params);
       return res.changes?.lastId ?? null;
+    },
+    async transaction(statements) {
+      if (!Array.isArray(statements) || statements.length === 0) return;
+      const set = statements.map((item) => ({
+        statement: item.sql,
+        values: Array.isArray(item.params) ? item.params : [],
+      }));
+      await conn.executeSet(set, true);
     },
     async close() {
       await sqlite.closeConnection(dbName, false);

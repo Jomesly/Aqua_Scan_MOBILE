@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import { pbkdf2Sync } from 'node:crypto';
 import test from 'node:test';
-import { verifyPassword } from './crypto.js';
+import { hashPassword, verifyPassword } from './crypto.js';
 import { OfflineDatabase } from './db.js';
 import { createLocalApi, csvEscape, OFFLINE_SESSION_SETTING_KEY, OFFLINE_SESSION_STORAGE_KEY } from './localApi.js';
 import { createNodeSqliteAdapter } from './nodeSqliteAdapter.js';
 import { createMemoryPhotoStore } from './photoStore.js';
-import { DEMO_ACCOUNTS, seedOfflineDb } from './seed.js';
+import { SCHEMA_STATEMENTS } from './schema.js';
+import { seedOfflineDb } from './seed.js';
 
 const seedOptions = { iterations: 10_000 };
+const operator = { username: 'operator', password: 'operator123' };
+const legacyUsers = ['caretaker', 'technician', 'admin'];
 const now = () => 1_735_689_600;
 const modelInfo = { name: 'test-screener', available: true };
 const refer = 'Refer to technician';
@@ -34,30 +37,29 @@ function testApi(db, { photoStore = createMemoryPhotoStore(), processPhoto, cloc
   return { ...api, storage };
 }
 
-function login(request, role) {
-  const { username, password } = DEMO_ACCOUNTS.find((account) => account.role === role);
-  return request('POST', '/api/auth/login', { username, password });
+function login(request) {
+  return request('POST', '/api/auth/login', operator);
 }
 
 test('offline seed preserves stored users and edits and uses salted PBKDF2-SHA256 hashes', async (t) => {
   const db = await seededDb(t);
   const usersSql = 'SELECT id, username, role, pw_hash FROM users ORDER BY username';
   const users = await db.all(usersSql);
-  assert.equal(users.length, 3);
-  const salts = new Set();
-  for (const { username, password, role } of DEMO_ACCOUNTS) {
-    const user = users.find((row) => row.username === username);
-    assert.equal(user?.role, role);
-    assert.notEqual(user.pw_hash, password);
-    assert.match(user.pw_hash, /^pbkdf2_sha256\$10000\$[a-f0-9]{32}\$[a-f0-9]{64}$/);
-    const [, , salt, digest] = user.pw_hash.split('$');
-    salts.add(salt);
-    assert.equal(digest, pbkdf2Sync(password, salt, seedOptions.iterations, 32, 'sha256').toString('hex'));
-    assert.equal(await verifyPassword(password, user.pw_hash), true);
-    assert.equal(await verifyPassword(`${password}-wrong`, user.pw_hash), false);
-    assert.equal(await verifyPassword(password, password), false);
-  }
-  assert.equal(salts.size, users.length);
+  assert.equal(users.length, 1);
+  const [user] = users;
+  const { username, password } = operator;
+  assert.equal(user.username, username);
+  assert.equal(user.role, 'operator');
+  assert.notEqual(user.pw_hash, password);
+  assert.match(user.pw_hash, /^pbkdf2_sha256\$10000\$[a-f0-9]{32}\$[a-f0-9]{64}$/);
+  const [, , salt, digest] = user.pw_hash.split('$');
+  assert.equal(digest, pbkdf2Sync(password, salt, seedOptions.iterations, 32, 'sha256').toString('hex'));
+  assert.equal(await verifyPassword(password, user.pw_hash), true);
+  assert.equal(await verifyPassword(`${password}-wrong`, user.pw_hash), false);
+  assert.equal(await verifyPassword(password, password), false);
+  const freshDb = await seededDb(t);
+  const freshUser = await freshDb.one('SELECT pw_hash FROM users WHERE username = ?', [username]);
+  assert.notEqual(freshUser.pw_hash.split('$')[2], salt);
 
   const thresholds = await db.getSetting('thresholds');
   assert.equal(thresholds.target_weight_g, 300);
@@ -74,33 +76,157 @@ test('offline seed preserves stored users and edits and uses salted PBKDF2-SHA25
   assert.deepEqual(await db.all(contentSql), content);
 });
 
-test('offline API authenticates local users, enforces roles, and clears the session on logout', async (t) => {
+test('offline operator login, me, and profile return a user without a role', async (t) => {
   const { request, storage } = testApi(await seededDb(t));
+  const system = await request('GET', '/api/system');
+  assert.equal(system.demo, true);
+  assert.deepEqual(system.demo_accounts, [operator]);
   await assert.rejects(request('GET', '/api/dashboard'), { status: 401 });
-  await assert.rejects(request('POST', '/api/auth/login', { username: 'admin', password: 'wrong' }), { status: 401 });
+  await assert.rejects(request('POST', '/api/auth/login', { ...operator, password: 'wrong' }), { status: 401 });
   await assert.rejects(request('GET', '/api/auth/me'), { status: 401 });
 
-  const admin = await login(request, 'admin');
-  assert.equal(admin.role, 'admin');
-  assert.equal(Object.hasOwn(admin, 'pw_hash'), false);
-  assert.deepEqual(await request('GET', '/api/auth/me'), admin);
-  const adminToken = storage.getItem(OFFLINE_SESSION_STORAGE_KEY);
-  assert.match(adminToken, /^[a-f0-9]{64}$/);
-  assert.notEqual(adminToken, String(admin.id));
+  const user = await login(request);
+  assert.equal(user.username, 'operator');
+  assert.equal(user.full_name, 'Operator');
+  assert.equal(Object.hasOwn(user, 'role'), false);
+  assert.equal(Object.hasOwn(user, 'pw_hash'), false);
+  assert.deepEqual(await request('GET', '/api/auth/me'), user);
+  assert.deepEqual(await request('PATCH', '/api/profile', { full_name: 'Pond Operator' }), {
+    ...user, full_name: 'Pond Operator',
+  });
+  assert.match(storage.getItem(OFFLINE_SESSION_STORAGE_KEY), /^[a-f0-9]{64}$/);
+  assert.equal(Object.hasOwn(await request('GET', '/api/dashboard'), 'review_count'), false);
+});
+
+for (const [method, path, body] of [
+  ['PUT', '/api/thresholds', { values: { target_weight_g: 350 } }],
+  ['PUT', '/api/content/faqs', { title: 'FAQ', body_md: 'Updated FAQ' }],
+  ['POST', '/api/ponds', { name: 'Protected pond' }],
+  ['POST', '/api/weight-model/reset'],
+]) {
+  test(`offline rejects unauthenticated ${method} ${path} with 401`, async (t) => {
+    const { request } = testApi(await seededDb(t));
+    await assert.rejects(request(method, path, body), { status: 401 });
+  });
+}
+
+test('offline anonymous logout is idempotent', async (t) => {
+  const { request } = testApi(await seededDb(t));
+  assert.deepEqual(await request('POST', '/api/auth/logout'), { ok: true });
+  assert.deepEqual(await request('POST', '/api/auth/logout'), { ok: true });
+});
+
+test('offline operator can create and list a pond', async (t) => {
+  const { request } = testApi(await seededDb(t));
+  await login(request);
   const pond = await request('POST', '/api/ponds', { name: 'Authorized pond' });
   assert.equal(pond.name, 'Authorized pond');
+  assert.deepEqual(await request('GET', '/api/ponds'), [pond]);
+});
 
-  assert.equal((await login(request, 'caretaker')).role, 'caretaker');
-  await assert.rejects(request('POST', '/api/ponds', { name: 'Denied pond' }), { status: 403 });
-  await assert.rejects(request('PUT', '/api/thresholds', { values: { target_weight_g: 350 } }), { status: 403 });
-  assert.deepEqual((await request('GET', '/api/ponds')).map(({ id }) => id), [pond.id]);
-  assert.equal((await request('GET', '/api/thresholds')).values.target_weight_g, 300);
+test('offline operator can use formerly role-gated maintenance and editing routes', async (t) => {
+  const { request, fetchBlob } = testApi(await seededDb(t));
+  await login(request);
+  const pond = await request('POST', '/api/ponds', { name: 'Operator pond' });
+  assert.equal((await request('PATCH', `/api/ponds/${pond.id}`, { name: 'Renamed' })).name, 'Renamed');
+  const round = await request('POST', '/api/rounds', { pond_id: pond.id });
+  assert.equal((await request('PATCH', `/api/rounds/${round.id}`, { notes: 'Checked' })).notes, 'Checked');
+  const fish = await request('POST', `/api/rounds/${round.id}/fish`, {});
+  assert.equal((await request('PATCH', `/api/fish/${fish.id}`, { scale_weight_g: 120 })).scale_weight_g, 120);
+  assert.ok(await fetchBlob('/api/export/rounds.csv') instanceof Blob);
+  assert.equal(await request('DELETE', `/api/fish/${fish.id}`), null);
+  assert.equal(await request('DELETE', `/api/rounds/${round.id}`), null);
+  const edited = await request('PUT', '/api/thresholds', { values: { target_weight_g: 350 } });
+  assert.equal(edited.values.target_weight_g, 350);
+  await assert.rejects(request('POST', '/api/weight-model/fit', {}), { status: 400 });
+  assert.equal((await request('POST', '/api/weight-model/reset')).active.provisional, true);
+  const content = await request('PUT', '/api/content/faqs', { title: 'FAQ', body_md: 'Updated FAQ' });
+  assert.equal(content.body_md, 'Updated FAQ');
+});
 
-  assert.equal((await login(request, 'technician')).role, 'technician');
-  await assert.rejects(request('POST', '/api/rounds', { pond_id: pond.id }), { status: 403 });
-  assert.deepEqual(await request('POST', '/api/auth/logout'), { ok: true });
-  assert.equal(storage.getItem(OFFLINE_SESSION_STORAGE_KEY), null);
+test('offline user management and review queue routes are gone', async (t) => {
+  const { request } = testApi(await seededDb(t));
+  await login(request);
+  for (const [method, path, body] of [
+    ['GET', '/api/users'],
+    ['POST', '/api/users', { username: 'second', password: 'test-password' }],
+    ['PATCH', '/api/users/1', { active: false }],
+    ['GET', '/api/review/queue'],
+  ]) {
+    await assert.rejects(request(method, path, body), { status: 404 }, `${method} ${path}`);
+  }
+});
+
+test('offline initSchema rebuilds the legacy users table once and preserves old rounds and photos', async (t) => {
+  const adapter = createNodeSqliteAdapter(':memory:');
+  const db = new OfflineDatabase(adapter, { now });
+  t.after(() => db.close());
+  await adapter.exec(`CREATE TABLE users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    full_name TEXT,
+    role TEXT NOT NULL CHECK (role IN ('caretaker', 'technician', 'admin')),
+    pw_hash TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at REAL NOT NULL
+  )`);
+  for (const stmt of SCHEMA_STATEMENTS) await adapter.exec(stmt);
+  for (const [index, username] of legacyUsers.entries()) {
+    await db.insert('users', {
+      id: (index + 1) * 3, username, full_name: `Legacy ${username}`, role: username,
+      pw_hash: `legacy-hash-${index}`, active: index === 0 ? 1 : 0,
+    });
+  }
+  const previous = await db.all('SELECT * FROM users ORDER BY id');
+  const pondId = await db.insert('ponds', { name: 'Legacy pond' });
+  const roundId = await db.insert('rounds', { pond_id: pondId, sampled_at: '2025-01-01', created_by: 'caretaker' });
+  const fishId = await db.insert('fish', { round_id: roundId, code: 'Legacy fish' });
+  const photoPath = 'uploads/legacy.jpg';
+  const photoId = await db.insert('photos', { fish_id: fishId, side: 'A', path: photoPath, ok: 1 });
+
+  const schemaSql = 'SELECT sql FROM sqlite_master WHERE name = ?';
+  await db.initSchema();
+  const schema = await db.one(schemaSql, ['users']);
+  assert.doesNotMatch(schema.sql, /\bCHECK\b/i);
+  await db.initSchema();
+  assert.deepEqual(await db.one(schemaSql, ['users']), schema);
+  assert.deepEqual(await db.all('SELECT * FROM users ORDER BY id'), previous.map((row) => ({ ...row, role: 'operator' })));
+
+  await seedOfflineDb(db, seedOptions);
+  const photoStore = createMemoryPhotoStore();
+  const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  await photoStore.savePhoto(photoPath, bytes);
+  const { request, fetchBlob } = testApi(db, { photoStore });
+  assert.equal((await login(request)).username, 'operator');
+  const oldRound = await request('GET', `/api/rounds/${roundId}`);
+  assert.equal(oldRound.created_by, 'caretaker');
+  assert.equal(oldRound.fish[0].code, 'Legacy fish');
+  assert.equal(oldRound.fish[0].photos[0].id, photoId);
+  const raw = await fetchBlob(`/api/photos/${photoId}/raw`);
+  assert.deepEqual(new Uint8Array(await raw.arrayBuffer()), bytes);
+});
+
+test('offline seed deactivates legacy users and revokes their saved session', async (t) => {
+  const db = await seededDb(t);
+  const password = 'legacy-password';
+  const pwHash = await hashPassword(password, seedOptions.iterations);
+  for (const username of legacyUsers) {
+    await db.insert('users', { username, pw_hash: pwHash });
+  }
+  const { request } = testApi(db);
+  assert.equal((await request('POST', '/api/auth/login', { username: 'caretaker', password })).username, 'caretaker');
+  assert.equal((await request('GET', '/api/auth/me')).username, 'caretaker');
+  await seedOfflineDb(db, seedOptions);
+  assert.equal(await db.getSetting(OFFLINE_SESSION_SETTING_KEY, null), null);
   await assert.rejects(request('GET', '/api/auth/me'), { status: 401 });
+  for (const username of legacyUsers) {
+    await assert.rejects(request('POST', '/api/auth/login', { username, password }), { status: 401 });
+  }
+  assert.deepEqual(await db.all('SELECT username, active FROM users ORDER BY id'), [
+    { username: 'operator', active: 1 },
+    ...legacyUsers.map((username) => ({ username, active: 0 })),
+  ]);
+  assert.equal((await login(request)).username, 'operator');
 });
 
 test('offline session expiry clears both storage and the database record', async (t) => {
@@ -108,10 +234,10 @@ test('offline session expiry clears both storage and the database record', async
   const sessionTtlSeconds = 60;
   let seconds = now();
   const { request, storage } = testApi(db, { clock: () => seconds, sessionTtlSeconds });
-  const admin = await login(request, 'admin');
+  const user = await login(request);
 
   seconds += sessionTtlSeconds - 1;
-  assert.deepEqual(await request('GET', '/api/auth/me'), admin);
+  assert.deepEqual(await request('GET', '/api/auth/me'), user);
   seconds += 2;
   await assert.rejects(request('GET', '/api/auth/me'), { status: 401 });
   assert.equal(storage.getItem(OFFLINE_SESSION_STORAGE_KEY), null);
@@ -121,19 +247,38 @@ test('offline session expiry clears both storage and the database record', async
 test('offline logout revokes a copied session token in the database', async (t) => {
   const db = await seededDb(t);
   const { request, storage } = testApi(db);
-  await login(request, 'admin');
+  await login(request);
   const firstToken = storage.getItem(OFFLINE_SESSION_STORAGE_KEY);
-  const admin = await login(request, 'admin');
+  const user = await login(request);
   const copiedToken = storage.getItem(OFFLINE_SESSION_STORAGE_KEY);
   assert.match(copiedToken, /^[a-f0-9]{64}$/);
   assert.notEqual(copiedToken, firstToken);
-  assert.deepEqual(await request('GET', '/api/auth/me'), admin);
+  assert.deepEqual(await request('GET', '/api/auth/me'), user);
 
-  await request('POST', '/api/auth/logout');
+  assert.deepEqual(await request('POST', '/api/auth/logout'), { ok: true });
   assert.equal(await db.getSetting(OFFLINE_SESSION_SETTING_KEY, null), null);
+  assert.equal(storage.getItem(OFFLINE_SESSION_STORAGE_KEY), null);
   storage.setItem(OFFLINE_SESSION_STORAGE_KEY, copiedToken);
   await assert.rejects(request('GET', '/api/auth/me'), { status: 401 });
   assert.equal(storage.getItem(OFFLINE_SESSION_STORAGE_KEY), null);
+});
+
+test('offline password change revokes a copied token and accepts the new password', async (t) => {
+  const db = await seededDb(t);
+  const { request, storage } = testApi(db);
+  const user = await login(request);
+  assert.deepEqual(await request('GET', '/api/auth/me'), user);
+  const oldToken = storage.getItem(OFFLINE_SESSION_STORAGE_KEY);
+  const newPassword = 'new-operator-password';
+  assert.deepEqual(await request('POST', '/api/profile/password', {
+    current_password: operator.password, new_password: newPassword,
+  }), { ok: true });
+  assert.equal(storage.getItem(OFFLINE_SESSION_STORAGE_KEY), null);
+  assert.equal(await db.getSetting(OFFLINE_SESSION_SETTING_KEY, null), null);
+  storage.setItem(OFFLINE_SESSION_STORAGE_KEY, oldToken);
+  await assert.rejects(request('GET', '/api/auth/me'), { status: 401 });
+  await assert.rejects(login(request), { status: 401 });
+  assert.deepEqual(await request('POST', '/api/auth/login', { ...operator, password: newPassword }), user);
 });
 
 test('fish CSV escapes formula-like text and preserves numeric cells', async (t) => {
@@ -151,7 +296,7 @@ test('fish CSV escapes formula-like text and preserves numeric cells', async (t)
 
   const db = await seededDb(t);
   const { request, fetchBlob } = testApi(db);
-  await login(request, 'admin');
+  await login(request);
   const pond = await request('POST', '/api/ponds', { name: '=1+1' });
   const round = await request('POST', '/api/rounds', { pond_id: pond.id, sampled_at: '2025-01-01' });
   for (const [note] of formulaCells) {
@@ -161,7 +306,12 @@ test('fish CSV escapes formula-like text and preserves numeric cells', async (t)
     await db.update('fish', fish.id, { est_weight_g: -12.5 });
   }
 
-  const csv = await fetchBlob('/api/export/fish.csv');
+  const otherRound = await request('POST', '/api/rounds', { pond_id: pond.id, sampled_at: '2025-01-02' });
+  await request('POST', `/api/rounds/${otherRound.id}/fish`, { code: 'Different round' });
+  const unfiltered = await fetchBlob('/api/export/fish.csv');
+  assert.match(await unfiltered.text(), /Different round/);
+  const csv = await fetchBlob(`/api/export/fish.csv?round_id=${round.id}`);
+  await assert.rejects(fetchBlob('/api/export/fish.csv?round_id=invalid'), { status: 400 });
   const [header, ...rows] = (await csv.text()).split('\r\n');
   assert.equal(rows.pop(), '');
   const columns = header.split(',');
@@ -180,7 +330,7 @@ test('offline photo upload deletes the raw file and commits no photo when vision
     throw new Error('Vision failed');
   });
   const { request } = testApi(db, { photoStore, processPhoto });
-  await login(request, 'admin');
+  await login(request);
   const pond = await request('POST', '/api/ponds', { name: 'Photo cleanup pond' });
   const round = await request('POST', '/api/rounds', { pond_id: pond.id, sampled_at: '2025-01-01' });
   const fish = await request('POST', `/api/rounds/${round.id}/fish`, {});
@@ -193,7 +343,7 @@ test('offline photo upload deletes the raw file and commits no photo when vision
   assert.deepEqual(await db.all('SELECT id FROM photos'), []);
 });
 
-test('offline API completes a two-photo sampling round, technician review, and CSV export', async (t) => {
+test('offline operator captures two sides, records verified labels, and exports only that round', async (t) => {
   const db = await seededDb(t);
   const photoStore = createMemoryPhotoStore();
   const rawBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
@@ -208,14 +358,13 @@ test('offline API completes a two-photo sampling round, technician review, and C
   });
   const { request, fetchBlob } = testApi(db, { photoStore, processPhoto });
 
-  await login(request, 'admin');
+  await login(request);
   const pond = await request('POST', '/api/ponds', { name: 'Offline QA pond', stocked_count: 100 });
-  await login(request, 'caretaker');
   const round = await request('POST', '/api/rounds', {
     pond_id: pond.id, sampled_at: '2025-01-01', days_of_culture: 120,
   });
   assert.equal(round.status, 'draft');
-  assert.equal(round.created_by, 'caretaker');
+  assert.equal(round.created_by, 'operator');
   const fish = await request('POST', `/api/rounds/${round.id}/fish`, { scale_weight_g: 200, ruler_length_cm: 24 });
   assert.equal(fish.status, 'Not screened');
 
@@ -260,23 +409,17 @@ test('offline API completes a two-photo sampling round, technician review, and C
   assert.equal(completed.assessment.health.status, refer);
   assert.equal(completed.assessment.readiness.status, 'Not Ready');
 
-  await login(request, 'technician');
-  const queue = await request('GET', '/api/review/queue');
-  assert.deepEqual(queue.fish.map(({ id, status }) => [id, status]), [[fish.id, refer]]);
-  assert.deepEqual(queue.rounds.map(({ id, status }) => [id, status]), [[round.id, 'completed']]);
   const review = await request('POST', `/api/fish/${fish.id}/review`, { signs: 'erosion', note: 'Erosion confirmed' });
   assert.equal(review.tech_signs, 'erosion');
-  assert.equal(review.reviewed_by, 'technician');
+  assert.equal(review.reviewed_by, 'operator');
   const assessed = await request('POST', `/api/rounds/${round.id}/assessment`, {
     tech_health: refer, tech_readiness: 'Not Ready',
   });
-  assert.equal(assessed.tech_by, 'technician');
+  assert.equal(assessed.tech_by, 'operator');
   assert.equal(assessed.tech_health, refer);
   assert.equal(assessed.tech_readiness, 'Not Ready');
-  assert.deepEqual(await request('GET', '/api/review/queue'), { fish: [], rounds: [] });
 
   const dashboard = await request('GET', '/api/dashboard');
-  assert.equal(dashboard.review_count, 0);
   assert.equal(dashboard.screener.name, modelInfo.name);
   assert.equal(dashboard.ponds.length, 1);
   const [summary] = dashboard.ponds;
@@ -298,7 +441,9 @@ test('offline API completes a two-photo sampling round, technician review, and C
   assert.deepEqual(evaluation.weight_error, { n: 1, mae: 0.2, rmse: 0.2, mare: 0.1 });
   assert.deepEqual(evaluation.retakes, { total: 2, failed: 0, rate: 0 });
 
-  const csv = await fetchBlob('/api/export/fish.csv');
+  const otherRound = await request('POST', '/api/rounds', { pond_id: pond.id, sampled_at: '2025-01-02' });
+  await request('POST', `/api/rounds/${otherRound.id}/fish`, { code: 'Outside this export' });
+  const csv = await fetchBlob(`/api/export/fish.csv?round_id=${round.id}`);
   assert.ok(csv instanceof Blob);
   assert.equal(csv.type, 'text/csv;charset=utf-8');
   const [header, row, ...additionalRows] = (await csv.text()).trimEnd().split('\r\n');
@@ -309,6 +454,7 @@ test('offline API completes a two-photo sampling round, technician review, and C
   assert.equal(fields.round_id, String(round.id));
   assert.equal(fields.code, fish.code);
   assert.equal(fields.cls, 'Skin erosion');
+  assert.equal(fields.conf, '0.78');
   assert.equal(fields.est_weight_g, '199.8');
   assert.equal(fields.tech_signs, 'erosion');
   assert.equal(fields.tech_note, 'Erosion confirmed');

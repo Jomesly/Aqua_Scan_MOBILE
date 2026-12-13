@@ -1,18 +1,18 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  Camera, CheckCheck, ChevronLeft, ImageOff, Loader2, Plus, RotateCcw, Ruler, Scale, Trash2, TriangleAlert,
+  Camera, CheckCheck, ChevronLeft, ChevronRight, Download, ImageOff, Loader2, Plus, RotateCcw, Ruler, Scale,
+  Trash2, TriangleAlert,
 } from 'lucide-react';
 import { Button, Card, LoadError, Loading, Notice, useToast } from '../components/ui';
 import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { ClassBadge, DemoTag, HealthBadge } from '../components/Status';
 import { RoundAssessment } from '../components/Assessment';
 import { api, useResource } from '../lib/api';
-import { can, useAuth } from '../lib/auth';
 import { fishCamera } from '../lib/camera';
 import { fmtDate, fmtNum, SIGNS_LABEL } from '../lib/format';
 
-function PhotoSlot({ fish, side, onDone, disabled }) {
+function PhotoSlot({ fish, side, onDone, onBusyChange, disabled }) {
   const photo = fish.photos.find((p) => p.side === side);
   const [busy, setBusy] = useState(false);
   const [capturing, setCapturing] = useState(false);
@@ -23,12 +23,16 @@ function PhotoSlot({ fish, side, onDone, disabled }) {
   const uploadFile = async (file) => {
     if (!file) return;
     setBusy(true);
+    onBusyChange?.(true);
     setErr(null);
     const fd = new FormData();
     fd.append('file', file);
     try {
       onDone(await api.form(`/api/fish/${fish.id}/photos/${side}`, fd));
-    } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
+    } catch (ex) { setErr(ex.message); } finally {
+      setBusy(false);
+      onBusyChange?.(false);
+    }
   };
 
   const uploadFromInput = async (e) => {
@@ -117,6 +121,10 @@ function Measure({ fish }) {
 
 function FishCapture({ fish, onChange, onDelete, boardMode }) {
   const [vals, setVals] = useState({ scale_weight_g: fish.scale_weight_g ?? '', ruler_length_cm: fish.ruler_length_cm ?? '' });
+  const [busySides, setBusySides] = useState({ A: false, B: false });
+  const uploading = busySides.A || busySides.B;
+  const setSideBusy = (side, isBusy) =>
+    setBusySides((prev) => (prev[side] === isBusy ? prev : { ...prev, [side]: isBusy }));
   const save = async (k) => {
     const v = vals[k] === '' ? null : Number(vals[k]);
     if (v === (fish[k] ?? null)) return;
@@ -126,9 +134,20 @@ function FishCapture({ fish, onChange, onDelete, boardMode }) {
     <Card className="fish-card" title={`Fish ${fish.code}`}
       actions={<button type="button" className="btn sm ghost icon" aria-label={`Remove fish ${fish.code}`} onClick={onDelete}><Trash2 size={16} /></button>}>
       <div className="photo-pair">
-        <PhotoSlot fish={fish} side="A" onDone={(r) => onChange(r.fish)} />
-        <PhotoSlot fish={fish} side="B" onDone={(r) => onChange(r.fish)} />
+        <PhotoSlot fish={fish} side="A" onDone={(r) => onChange(r.fish)} onBusyChange={(b) => setSideBusy('A', b)} />
+        <PhotoSlot fish={fish} side="B" onDone={(r) => onChange(r.fish)} onBusyChange={(b) => setSideBusy('B', b)} />
       </div>
+      {!uploading && fish.photos.some((p) => p.ok) && (
+        <div className="fish-result">
+          <div className="row wrap gap-s">
+            <ClassBadge cls={fish.cls} conf={fish.conf} />
+            <HealthBadge value={fish.status} />
+            <span className={`tag ${fish.sides === 2 ? 'good' : 'warn'}`}>{fish.sides} of 2 photos</span>
+          </div>
+          {boardMode ? <Measure fish={fish} /> : <p className="xs muted">Board off: no size or weight</p>}
+          {fish.reasons.length > 0 && <ul className="reasons">{fish.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+        </div>
+      )}
       <div className="form-grid two compact">
         <label className="field">
           <span className="label-text"><Scale size={14} aria-hidden="true" /> Scale weight (g)</span>
@@ -141,14 +160,6 @@ function FishCapture({ fish, onChange, onDelete, boardMode }) {
             onChange={(e) => setVals({ ...vals, ruler_length_cm: e.target.value })} onBlur={() => save('ruler_length_cm')} />
         </label>
       </div>
-      {fish.photos.some((p) => p.ok) && (
-        <div className="fish-result">
-          <div className="row wrap gap-s">{fish.cls && <ClassBadge cls={fish.cls} conf={fish.conf} />}<HealthBadge value={fish.status} />
-            <span className={`tag ${fish.sides === 2 ? 'good' : 'warn'}`}>{fish.sides} of 2 photos</span></div>
-          {boardMode && <Measure fish={fish} />}
-          <ul className="reasons">{fish.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
-        </div>
-      )}
     </Card>
   );
 }
@@ -239,26 +250,30 @@ function TechAssessment({ round, onSaved }) {
     setBusy(true);
     try {
       await api.post(`/api/rounds/${round.id}/assessment`, v);
-      toast('Technician assessment saved');
+      toast('Pond check saved');
       onSaved();
     } finally { setBusy(false); }
   };
   return (
-    <Card title="Technician's independent assessment" hint="Recorded without looking at the system's status. Used for the agreement evaluation.">
+    <details className="disclosure card">
+      <summary><ChevronRight size={18} aria-hidden="true" />Your pond check (optional)</summary>
+      <p className="subtle" style={{ marginTop: 6, marginBottom: 12 }}>
+        Optional verified label for comparing against the system’s status in Results &amp; accuracy.
+      </p>
       <div className="form-grid two">
         <label className="field"><span className="label-text">Pond health</span>
           <select className="select" value={v.tech_health} onChange={(e) => setV({ ...v, tech_health: e.target.value })}>
-            <option value="">Not assessed</option>
+            <option value="">Not checked</option>
             {['Normal', 'Watch', 'Refer to technician'].map((x) => <option key={x}>{x}</option>)}
           </select></label>
         <label className="field"><span className="label-text">Harvest readiness</span>
           <select className="select" value={v.tech_readiness} onChange={(e) => setV({ ...v, tech_readiness: e.target.value })}>
-            <option value="">Not assessed</option>
+            <option value="">Not checked</option>
             {['Not Ready', 'Approaching', 'Ready'].map((x) => <option key={x}>{x}</option>)}
           </select></label>
       </div>
-      <Button className="primary" busy={busy} onClick={save} style={{ marginTop: 12 }}>Save assessment</Button>
-    </Card>
+      <Button className="primary" busy={busy} onClick={save} style={{ marginTop: 12 }}>Save pond check</Button>
+    </details>
   );
 }
 
@@ -270,7 +285,7 @@ function TechSigns({ fish, onSaved }) {
     try { await api.post(`/api/fish/${fish.id}/review`, { signs, note: fish.tech_note }); onSaved(); } finally { setBusy(false); }
   };
   return (
-    <select className="select sm" aria-label={`Technician check of fish ${fish.code}`} disabled={busy}
+    <select className="select sm" aria-label={`Your check of fish ${fish.code}`} disabled={busy}
       value={fish.tech_signs || ''} onChange={(e) => save(e.target.value)}>
       <option value="">Not checked</option>
       {Object.entries(SIGNS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -278,19 +293,21 @@ function TechSigns({ fish, onSaved }) {
   );
 }
 
-function Results({ round, reload, user }) {
+function Results({ round, reload }) {
   return (
     <div className="stack">
       <RoundAssessment a={round.assessment} />
-      {can.review(user) && <TechAssessment round={round} onSaved={reload} />}
-      <Card title="Sampled fish" flush hint={can.review(user)
-        ? 'Screening flags visible defects only. It does not name a disease and is not a diagnosis. Record your check of any fish, not only the flagged ones, so the evaluation also counts the fish the system called Normal.'
-        : 'Screening flags visible defects only. It does not name a disease and is not a diagnosis.'}>
+      <TechAssessment round={round} onSaved={reload} />
+      <Card
+        title="Sampled fish"
+        flush
+        hint="Screening flags visible defects only. It does not name a disease and is not a diagnosis. Optionally record your check of any fish to compare against the system in Results & accuracy."
+      >
         <div className="table-wrap">
           <table className="data">
             <thead>
               <tr><th>Fish</th><th>Photos</th><th>Screening</th><th>Status</th><th className="num">L cm</th>
-                <th className="num">Est. g</th><th className="num">Scale g</th><th className="num">Ruler cm</th><th className="num">K</th><th>Technician</th></tr>
+                <th className="num">Est. g</th><th className="num">Scale g</th><th className="num">Ruler cm</th><th className="num">K</th><th>Your check</th></tr>
             </thead>
             <tbody>
               {round.fish.map((f) => (
@@ -314,9 +331,7 @@ function Results({ round, reload, user }) {
                   <td className="num">{fmtNum(f.ruler_length_cm)}</td>
                   <td className="num">{fmtNum(f.k, 2)}</td>
                   <td className="small">
-                    {can.review(user)
-                      ? <TechSigns fish={f} onSaved={reload} />
-                      : f.tech_signs ? SIGNS_LABEL[f.tech_signs] : <span className="subtle">—</span>}
+                    <TechSigns fish={f} onSaved={reload} />
                   </td>
                 </tr>
               ))}
@@ -330,7 +345,6 @@ function Results({ round, reload, user }) {
 
 export default function Round() {
   const { roundId } = useParams();
-  const { user } = useAuth();
   const { data, error, loading, reload } = useResource(`/api/rounds/${roundId}`, { deps: [roundId] });
   const [local, setLocal] = useState(null);
   if (loading && !data) return <Loading />;
@@ -338,24 +352,37 @@ export default function Round() {
   const round = local && local.id === data.id && local.status === data.status ? local : data;
   const doReload = async () => { setLocal(null); await reload(); };
   const setRound = (r) => setLocal(r);
-  const editing = round.status === 'draft' && can.sample(user);
+  const editing = round.status === 'draft';
 
   return (
     <div className="stack">
       <Link to={`/ponds/${round.pond_id}`} className="back-link"><ChevronLeft size={18} aria-hidden="true" />{round.pond_name}</Link>
-      <div className="page-head">
-        <span className="eyebrow">
-          Sampling round · {round.status === 'draft' ? 'Draft' : 'Completed'}
-          {round.source === 'demo' && <DemoTag />}
-          {!round.board_mode && <span className="tag">No board: screening only</span>}
-        </span>
-        <h1>{round.pond_name}, {fmtDate(round.sampled_at)}</h1>
-        <p>Day {fmtNum(round.days_of_culture, 0)} of culture · {round.fish.length} fish
-          {round.capture_condition ? ` · ${round.capture_condition}` : ''}{round.created_by ? ` · by ${round.created_by}` : ''}</p>
+      <div className="page-head row-between wrap">
+        <div>
+          <span className="eyebrow">
+            Sampling round · {round.status === 'draft' ? 'Draft' : 'Completed'}
+            {round.source === 'demo' && <DemoTag />}
+            {!round.board_mode && <span className="tag">No board: screening only</span>}
+          </span>
+          <h1>{round.pond_name}, {fmtDate(round.sampled_at)}</h1>
+          <p>Day {fmtNum(round.days_of_culture, 0)} of culture · {round.fish.length} fish
+            {round.capture_condition ? ` · ${round.capture_condition}` : ''}{round.created_by ? ` · by ${round.created_by}` : ''}</p>
+        </div>
+        {!editing && (
+          <div className="page-actions">
+            <ApiLink
+              className="btn"
+              href={`/api/export/fish.csv?round_id=${round.id}`}
+              download={`tilapiers-round-${round.id}.csv`}
+            >
+              <Download size={18} aria-hidden="true" />Export this round (CSV)
+            </ApiLink>
+          </div>
+        )}
       </div>
       {editing
         ? <Capture round={round} reload={doReload} setRound={(r) => { setRound(r); api.get(`/api/rounds/${round.id}`).then(setLocal); }} />
-        : <Results round={round} reload={doReload} user={user} />}
+        : <Results round={round} reload={doReload} />}
     </div>
   );
 }

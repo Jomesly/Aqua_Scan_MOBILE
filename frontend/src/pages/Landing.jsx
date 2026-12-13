@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import {
   ArrowRight, Camera, CheckCircle2, ClipboardCheck, Download, Eraser, LineChart, Ruler, Scale, ShieldCheck,
-  Stethoscope, UserRound, Wrench,
 } from 'lucide-react';
 import { FishMark, ThemeToggle } from '../components/Shell';
 import { useAuth } from '../lib/auth';
@@ -17,7 +16,7 @@ const STEPS = [
   {
     icon: Camera,
     title: 'Photograph each fish on the board',
-    body: 'The caretaker lays 20 fish on the printed measuring board and takes a photo of each side with a phone. The four corner markers give every photo its scale.',
+    body: 'Lay each sampled fish on the printed measuring board and take a photo of both sides with your phone. The four corner markers give every photo its scale.',
   },
   {
     icon: Ruler,
@@ -25,28 +24,17 @@ const STEPS = [
     body: 'A YOLOv8 model flags visible skin erosion and red sores. Length and body area come from the board, and a length–weight regression turns them into grams.',
   },
   {
-    icon: Stethoscope,
-    title: 'The technician confirms',
-    body: 'Flagged fish go to a review queue. The technician agrees or corrects each one, and the pond gets a Health status and a Harvest readiness status.',
+    icon: CheckCircle2,
+    title: 'See immediate results and export',
+    body: 'Each fish shows its defect flag, confidence, health status, and estimated weight right away. Complete the round for pond Health, Harvest readiness, and CSV export.',
   },
 ];
 
-const ROLES = [
-  {
-    icon: UserRound,
-    name: 'Caretaker',
-    items: ['Start a sampling round from a phone', 'Retake photos that fail the quality check', 'See each pond’s status at a glance'],
-  },
-  {
-    icon: Stethoscope,
-    name: 'Technician',
-    items: ['Review flagged fish in one queue', 'Compare the screen with your own call', 'Track agreement over time'],
-  },
-  {
-    icon: Wrench,
-    name: 'Administrator',
-    items: ['Add ponds and user accounts', 'Set status cutoffs with BFAR', 'Refit the weight model from real scale data'],
-  },
+const SCAN_OUTCOMES = [
+  'Annotated photo with visible-defect boxes and confidence score',
+  'Fish health status (Normal, Watch, or Refer to technician) right below the photo',
+  'Length, body area, estimated weight, and condition factor K when board mode is on',
+  'One-tap round CSV export plus optional verified checks for accuracy tracking',
 ];
 
 function HeroPreview() {
@@ -90,7 +78,7 @@ function HeroPreview() {
 
       <div className="lp-float lp-float-queue">
         <ClipboardCheck size={18} />
-        <div><strong>2 fish to review</strong><small>Pond 2 · Sep 11</small></div>
+        <div><strong>Instant fish result</strong><small>Defect flag + weight on capture</small></div>
       </div>
     </div>
   );
@@ -114,7 +102,7 @@ export default function Landing() {
           <nav className="lp-links" aria-label="Product">
             <a href="#how">How it works</a>
             <a href="#features">Features</a>
-            <a href="#teams">For your team</a>
+            <a href="#scan-result">Scan → result</a>
           </nav>
           <div className="lp-nav-actions">
             <ThemeToggle />
@@ -188,8 +176,8 @@ export default function Landing() {
                 <div className="lp-tile-copy">
                   <Eraser size={20} aria-hidden="true" />
                   <h3>Skin-defect screening</h3>
-                  <p>Each fish is marked Healthy, Skin erosion or Red sores, with the model’s confidence. Anything
-                    flagged goes to the technician. It screens; it does not diagnose.</p>
+                  <p>Each fish is marked Healthy, Skin erosion or Red sores, with the model’s confidence and a clear
+                    health status. It screens; it does not diagnose.</p>
                 </div>
                 <figure className="lp-tile-img">
                   <img src="/landing/fish-healthy.jpg" alt="A healthy Nile tilapia on a white board, screened as Healthy" width="640" height="640" />
@@ -240,22 +228,26 @@ export default function Landing() {
           </div>
         </section>
 
-        <section id="teams" className="lp-section">
+        <section id="scan-result" className="lp-section">
           <div className="lp-container">
             <div className="lp-head">
-              <span className="lp-kicker">For your team</span>
-              <h2>Three roles, one record of every pond.</h2>
+              <span className="lp-kicker">Scan → result</span>
+              <h2>One operator, immediate output at the pond.</h2>
             </div>
-            <div className="lp-roles">
-              {ROLES.map(({ icon: Icon, name, items }) => (
-                <article key={name} className="lp-role">
-                  <span className="lp-role-icon"><Icon size={20} aria-hidden="true" /></span>
-                  <h3>{name}</h3>
-                  <ul>
-                    {items.map((t) => <li key={t}>{t}</li>)}
-                  </ul>
-                </article>
-              ))}
+            <div className="lp-flow">
+              <div className="lp-flow-copy">
+                <span className="lp-flow-icon"><Camera size={20} aria-hidden="true" /></span>
+                <h3>From camera shutter to fish readout in one screen</h3>
+                <p>
+                  Log in once, pick a pond, and photograph each fish. Failed photos explain why to retake on the spot;
+                  accepted photos display the screening badge, health status, and board measurements right away.
+                </p>
+              </div>
+              <ul className="lp-checks">
+                {SCAN_OUTCOMES.map((item) => (
+                  <li key={item}><CheckCircle2 size={16} aria-hidden="true" />{item}</li>
+                ))}
+              </ul>
             </div>
           </div>
         </section>
@@ -265,8 +257,8 @@ export default function Landing() {
             <div className="lp-band">
               <div>
                 <h2>See it on a real pond record.</h2>
-                <p>The demo has two seeded ponds with five rounds each. Log in as a caretaker, technician or
-                  administrator and upload your own photos.</p>
+                <p>The demo has two seeded ponds with five rounds each. Sign in with the demo operator account and
+                  upload your own photos.</p>
               </div>
               <Link to={primary.to} className="btn lp-btn-lg lp-btn-light">{primary.label}<ArrowRight size={18} aria-hidden="true" /></Link>
             </div>

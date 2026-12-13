@@ -9,7 +9,6 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 ITERATIONS = 200_000
 COOKIE = "tl_session"
 MAX_AGE_S = 12 * 3600
-ROLES = ("caretaker", "technician", "admin")
 
 
 def hash_password(password):
@@ -31,13 +30,22 @@ class Sessions:
     def __init__(self, secret_key):
         self._s = URLSafeTimedSerializer(secret_key, salt="tilapiers-session")
 
-    def issue(self, user_id):
-        return self._s.dumps({"uid": user_id})
+    def issue(self, user_id, epoch=0):
+        return self._s.dumps({"uid": user_id, "ep": int(epoch)})
 
     def read(self, token):
         if not token:
             return None
         try:
-            return self._s.loads(token, max_age=MAX_AGE_S).get("uid")
+            data = self._s.loads(token, max_age=MAX_AGE_S)
         except (BadSignature, SignatureExpired):
             return None
+        if not isinstance(data, dict):
+            return None
+        uid = data.get("uid")
+        ep = data.get("ep")
+        if not isinstance(uid, int) or isinstance(uid, bool):
+            return None
+        if not isinstance(ep, int) or isinstance(ep, bool):
+            return None
+        return uid, ep

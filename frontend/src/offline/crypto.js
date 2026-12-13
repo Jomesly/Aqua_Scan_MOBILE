@@ -4,7 +4,6 @@
  *   pbkdf2_sha256$<iterations>$<hex_salt>$<hex_digest>
  */
 
-export const ROLES = Object.freeze(['caretaker', 'technician', 'admin']);
 export const DEFAULT_ITERATIONS = 100_000;
 const SALT_BYTES = 16;
 const HASH_BITS = 256;

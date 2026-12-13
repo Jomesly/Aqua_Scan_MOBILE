@@ -9,7 +9,6 @@ import { buildOfflineBenchmarks } from './benchmarksData.js';
 import {
   generateSessionToken,
   hashPassword,
-  ROLES,
   sha256Hex,
   timingSafeEqualHex,
   verifyPassword,
@@ -55,11 +54,6 @@ export const OFFLINE_SESSION_SETTING_KEY = 'offline_session';
 export const OFFLINE_SESSION_TTL_S = 12 * 3600;
 const LEGACY_OFFLINE_USER_KEY = 'aquascan.offlineUserId';
 
-const CARETAKER = 'caretaker';
-const TECH = 'technician';
-const ADMIN = 'admin';
-const SAMPLERS = [CARETAKER, ADMIN];
-const REVIEWERS = [TECH, ADMIN];
 const SIDES = new Set(['A', 'B']);
 const TECH_SIGNS = new Set(['none', 'erosion', 'red_sores', 'other']);
 const HEALTH_LABELS = [NORMAL, WATCH, REFER];
@@ -207,7 +201,7 @@ export function createLocalApi({
 
   async function getUser(uid) {
     const u = await db.one(
-      'SELECT id, username, full_name, role, active, created_at FROM users WHERE id = ?',
+      'SELECT id, username, full_name, active, created_at FROM users WHERE id = ?',
       [uid],
     );
     if (!u) throw new LocalApiError('User not found', 404);
@@ -241,14 +235,6 @@ export function createLocalApi({
     if (!user.active) {
       await revokeStoredSession();
       throw new LocalApiError('This account is deactivated.', 401);
-    }
-    return user;
-  }
-
-  async function requireRole(allowedRoles) {
-    const user = await requireAuth();
-    if (!allowedRoles.includes(user.role)) {
-      throw new LocalApiError('Your role cannot do this.', 403);
     }
     return user;
   }
@@ -298,74 +284,15 @@ export function createLocalApi({
     return { ok: true };
   }
 
-  async function createUser(data) {
-    const username = String(data?.username || '').trim().toLowerCase();
-    const password = String(data?.password || '');
-    const role = data?.role;
-    if (username.length < 2 || username.length > 40) {
-      throw new LocalApiError('Username must be between 2 and 40 characters.', 400);
-    }
-    if (password.length < 6) {
-      throw new LocalApiError('Username is required and the password needs at least 6 characters.', 400);
-    }
-    if (!ROLES.includes(role)) {
-      throw new LocalApiError('Role must be caretaker, technician or admin.', 400);
-    }
-    const existing = await db.one('SELECT id FROM users WHERE username = ?', [username]);
-    if (existing) throw new LocalApiError('That username is taken.', 400);
-    const pwHash = await hashPassword(password, ...hashOpts);
-    const uid = await db.insert('users', {
-      username,
-      full_name: data?.full_name ? String(data.full_name).trim() : username,
-      role,
-      pw_hash: pwHash,
-      active: 1,
-    });
-    return getUser(uid);
-  }
-
-  async function listUsers() {
-    const rows = await db.all('SELECT id, username, full_name, role, active, created_at FROM users ORDER BY role, username');
-    return rows.map((u) => ({ ...u, active: Boolean(u.active) }));
-  }
-
-  async function updateUser(uid, data, actingUserId) {
-    const user = await getUser(uid);
+  async function updateUser(uid, data) {
+    await getUser(uid);
     const values = {};
     if (Object.hasOwn(data || {}, 'full_name') && data.full_name !== null && data.full_name !== undefined) {
       const name = String(data.full_name).trim();
       if (!name || name.length > 80) throw new LocalApiError('Full name must be 1 to 80 characters.', 400);
       values.full_name = name;
     }
-    if (Object.hasOwn(data || {}, 'role') && data.role !== null && data.role !== undefined) {
-      if (!ROLES.includes(data.role)) throw new LocalApiError('Unknown role.', 400);
-      values.role = data.role;
-    }
-    if (Object.hasOwn(data || {}, 'active') && data.active !== null && data.active !== undefined) {
-      values.active = data.active ? 1 : 0;
-    }
-    if (data?.password) {
-      if (String(data.password).length < 6) {
-        throw new LocalApiError('The password needs at least 6 characters.', 400);
-      }
-      values.pw_hash = await hashPassword(String(data.password), ...hashOpts);
-    }
-    const nextRole = values.role ?? user.role;
-    const nextActive = values.active ?? (user.active ? 1 : 0);
-    const demoting = user.role === ADMIN && (nextRole !== ADMIN || nextActive === 0);
-    if (demoting) {
-      const row = await db.one('SELECT COUNT(*) AS n FROM users WHERE role = ? AND active = 1', [ADMIN]);
-      if ((row?.n ?? 0) <= 1) {
-        throw new LocalApiError('At least one active administrator must remain.', 400);
-      }
-    }
-    if (uid === actingUserId && values.active === 0) {
-      throw new LocalApiError('You cannot deactivate your own account.', 400);
-    }
     await db.update('users', uid, values);
-    if (values.active === 0 || values.pw_hash) {
-      await revokeSessionForUser(uid);
-    }
     return getUser(uid);
   }
 
@@ -379,6 +306,7 @@ export function createLocalApi({
     }
     const pwHash = await hashPassword(String(newPassword), ...hashOpts);
     await db.update('users', uid, { pw_hash: pwHash });
+    await revokeSessionForUser(uid);
     return { ok: true };
   }
 
@@ -888,33 +816,7 @@ export function createLocalApi({
     return blob;
   }
 
-  // ------------------------------------------------------------------ review / dashboard / pond overview
-  async function reviewQueue() {
-    const fishRows = await db.all(
-      'SELECT f.*, r.pond_id, r.sampled_at, r.status AS round_status, p.name AS pond_name '
-      + 'FROM fish f JOIN rounds r ON r.id = f.round_id JOIN ponds p ON p.id = r.pond_id '
-      + 'WHERE f.status IN (?, ?) AND f.tech_signs IS NULL '
-      + 'ORDER BY f.status DESC, r.sampled_at DESC',
-      [REFER, WATCH],
-    );
-    const roundRows = await db.all(
-      "SELECT r.*, p.name AS pond_name FROM rounds r JOIN ponds p ON p.id = r.pond_id "
-      + "WHERE r.status = 'completed' AND (r.tech_health IS NULL OR r.tech_readiness IS NULL) "
-      + 'ORDER BY r.sampled_at DESC',
-    );
-
-    const fish = [];
-    for (const f of fishRows) {
-      const view = await fishView(f);
-      fish.push({ ...view, pond_name: f.pond_name, sampled_at: f.sampled_at });
-    }
-    const rounds = [];
-    for (const r of roundRows) {
-      rounds.push({ ...(await roundBrief(r)), pond_name: r.pond_name });
-    }
-    return { fish, rounds };
-  }
-
+  // ------------------------------------------------------------------ verified label / dashboard / pond overview
   async function reviewFish(fishId, signs, note, username) {
     await getFish(fishId);
     if (!TECH_SIGNS.has(signs)) {
@@ -961,11 +863,9 @@ export function createLocalApi({
         n_rounds: rounds.length,
       });
     }
-    const queue = await reviewQueue();
     const wInfo = await weightModelInfo();
     return {
       ponds: out,
-      review_count: queue.fish.length,
       screener: await getScreenerInfo(),
       weight_model: wInfo.active,
       thresholds_confirmed: Boolean(await db.getSetting('thresholds_confirmed', false)),
@@ -1172,16 +1072,20 @@ export function createLocalApi({
     };
   }
 
-  async function exportCsvBlob(kind) {
+  async function exportCsvBlob(kind, roundId = null) {
     let rows;
     if (kind === 'fish') {
-      rows = await db.all(
-        'SELECT p.name AS pond, r.id AS round_id, r.sampled_at, r.days_of_culture, f.code, f.source, f.cls, '
+      let sql = 'SELECT p.name AS pond, r.id AS round_id, r.sampled_at, r.days_of_culture, f.code, f.source, f.cls, '
         + 'f.conf, f.status, f.length_cm, f.area_cm2, f.est_weight_g, f.k, f.scale_weight_g, '
         + 'f.ruler_length_cm, f.tech_signs, f.tech_note, f.sides '
-        + 'FROM fish f JOIN rounds r ON r.id = f.round_id JOIN ponds p ON p.id = r.pond_id '
-        + 'ORDER BY r.sampled_at, f.id',
-      );
+        + 'FROM fish f JOIN rounds r ON r.id = f.round_id JOIN ponds p ON p.id = r.pond_id';
+      const params = [];
+      if (roundId !== null && roundId !== undefined) {
+        sql += ' WHERE r.id = ?';
+        params.push(roundId);
+      }
+      sql += ' ORDER BY r.sampled_at, f.id';
+      rows = await db.all(sql, params);
     } else if (kind === 'rounds') {
       const roundRows = await db.all(
         'SELECT r.*, p.name AS pond FROM rounds r JOIN ponds p ON p.id = r.pond_id ORDER BY r.sampled_at',
@@ -1235,7 +1139,7 @@ export function createLocalApi({
         demo: true,
         screener: await getScreenerInfo(),
         segmentation: 'classical (interim)',
-        demo_accounts: DEMO_ACCOUNTS.map(({ username, password, role }) => ({ username, password, role })),
+        demo_accounts: DEMO_ACCOUNTS.map(({ username, password }) => ({ username, password })),
       };
     }
     if (m === 'POST' && pathname === '/api/auth/login') return login(body);
@@ -1245,26 +1149,11 @@ export function createLocalApi({
     // Profile
     if (m === 'PATCH' && pathname === '/api/profile') {
       const user = await requireAuth();
-      return updateUser(user.id, { full_name: body?.full_name }, user.id);
+      return updateUser(user.id, { full_name: body?.full_name });
     }
     if (m === 'POST' && pathname === '/api/profile/password') {
       const user = await requireAuth();
       return changePassword(user.id, body?.current_password, body?.new_password);
-    }
-
-    // Users (admin)
-    if (m === 'GET' && pathname === '/api/users') {
-      await requireRole([ADMIN]);
-      return listUsers();
-    }
-    if (m === 'POST' && pathname === '/api/users') {
-      await requireRole([ADMIN]);
-      return createUser(body);
-    }
-    let match = pathname.match(/^\/api\/users\/(\d+)$/);
-    if (match && m === 'PATCH') {
-      const acting = await requireRole([ADMIN]);
-      return updateUser(parseIntId(match[1]), body, acting.id);
     }
 
     // Dashboard & Ponds
@@ -1278,10 +1167,10 @@ export function createLocalApi({
       return listPonds(inc);
     }
     if (m === 'POST' && pathname === '/api/ponds') {
-      await requireRole([ADMIN]);
+      await requireAuth();
       return createPond(body);
     }
-    match = pathname.match(/^\/api\/ponds\/(\d+)$/);
+    let match = pathname.match(/^\/api\/ponds\/(\d+)$/);
     if (match) {
       const pondId = parseIntId(match[1]);
       if (m === 'GET') {
@@ -1289,14 +1178,14 @@ export function createLocalApi({
         return pondOverview(pondId);
       }
       if (m === 'PATCH') {
-        await requireRole([ADMIN]);
+        await requireAuth();
         return updatePond(pondId, body);
       }
     }
 
     // Rounds
     if (m === 'POST' && pathname === '/api/rounds') {
-      const user = await requireRole(SAMPLERS);
+      const user = await requireAuth();
       const pondId = parseIntId(String(body?.pond_id ?? ''));
       if (!pondId) throw new LocalApiError('pond_id is required.', 400);
       return createRound(pondId, body, user.username);
@@ -1309,27 +1198,27 @@ export function createLocalApi({
         return getRound(roundId);
       }
       if (m === 'PATCH') {
-        await requireRole(SAMPLERS);
+        await requireAuth();
         return updateRound(roundId, body);
       }
       if (m === 'DELETE') {
-        await requireRole(SAMPLERS);
+        await requireAuth();
         return deleteRound(roundId);
       }
     }
     match = pathname.match(/^\/api\/rounds\/(\d+)\/complete$/);
     if (match && m === 'POST') {
-      await requireRole(SAMPLERS);
+      await requireAuth();
       return completeRound(parseIntId(match[1]));
     }
     match = pathname.match(/^\/api\/rounds\/(\d+)\/assessment$/);
     if (match && m === 'POST') {
-      const user = await requireRole(REVIEWERS);
+      const user = await requireAuth();
       return setRoundAssessment(parseIntId(match[1]), body?.tech_health, body?.tech_readiness, user.username);
     }
     match = pathname.match(/^\/api\/rounds\/(\d+)\/fish$/);
     if (match && m === 'POST') {
-      await requireRole(SAMPLERS);
+      await requireAuth();
       return addFish(parseIntId(match[1]), body);
     }
 
@@ -1338,29 +1227,23 @@ export function createLocalApi({
     if (match) {
       const fishId = parseIntId(match[1]);
       if (m === 'PATCH') {
-        await requireRole(SAMPLERS);
+        await requireAuth();
         return updateFish(fishId, body);
       }
       if (m === 'DELETE') {
-        await requireRole(SAMPLERS);
+        await requireAuth();
         return deleteFish(fishId);
       }
     }
     match = pathname.match(/^\/api\/fish\/(\d+)\/photos\/([^/]+)$/);
     if (match && m === 'POST') {
-      await requireRole(SAMPLERS);
+      await requireAuth();
       return uploadPhoto(parseIntId(match[1]), match[2], body);
     }
     match = pathname.match(/^\/api\/fish\/(\d+)\/review$/);
     if (match && m === 'POST') {
-      const user = await requireRole(REVIEWERS);
+      const user = await requireAuth();
       return reviewFish(parseIntId(match[1]), body?.signs, body?.note ?? null, user.username);
-    }
-
-    // Review queue
-    if (m === 'GET' && pathname === '/api/review/queue') {
-      await requireRole(REVIEWERS);
-      return reviewQueue();
     }
 
     // Thresholds
@@ -1369,7 +1252,7 @@ export function createLocalApi({
       return thresholdsMeta();
     }
     if (m === 'PUT' && pathname === '/api/thresholds') {
-      const user = await requireRole([ADMIN]);
+      const user = await requireAuth();
       return updateThresholds(body?.values || {}, user.username, body?.confirmed ?? null);
     }
 
@@ -1379,17 +1262,17 @@ export function createLocalApi({
       return weightModelInfo();
     }
     if (m === 'POST' && pathname === '/api/weight-model/fit') {
-      const user = await requireRole([ADMIN]);
+      const user = await requireAuth();
       return fitWeightModel(user.username, Boolean(body?.include_demo));
     }
     if (m === 'POST' && pathname === '/api/weight-model/reset') {
-      await requireRole([ADMIN]);
+      await requireAuth();
       return resetWeightModel();
     }
 
     // Evaluation
     if (m === 'GET' && pathname === '/api/evaluation') {
-      await requireRole(REVIEWERS);
+      await requireAuth();
       const inc = query.get('include_demo');
       const includeDemo = inc === null ? true : !(inc === 'false' || inc === '0');
       return evaluation(includeDemo);
@@ -1407,7 +1290,7 @@ export function createLocalApi({
         return getContent(match[1]);
       }
       if (m === 'PUT') {
-        await requireRole([ADMIN]);
+        await requireAuth();
         return setContent(match[1], body?.title, body?.body_md);
       }
     }
@@ -1416,7 +1299,7 @@ export function createLocalApi({
   }
 
   async function fetchBlob(rawPath) {
-    const { pathname } = parseRoute(rawPath);
+    const { pathname, query } = parseRoute(rawPath);
 
     let match = pathname.match(/^\/api\/photos\/(\d+)(?:\/(raw|annotated))?$/);
     if (match) {
@@ -1427,8 +1310,14 @@ export function createLocalApi({
 
     match = pathname.match(/^\/api\/export\/(fish|rounds)\.csv$/);
     if (match) {
-      await requireRole(REVIEWERS);
-      return exportCsvBlob(match[1]);
+      await requireAuth();
+      let roundId = null;
+      if (query.has('round_id')) {
+        const parsed = parseIntId(query.get('round_id') || '');
+        if (!parsed) throw new LocalApiError('round_id must be a positive integer.', 400);
+        roundId = parsed;
+      }
+      return exportCsvBlob(match[1], roundId);
     }
 
     throw new LocalApiError(`Offline file endpoint not available: ${pathname}`, 404);

@@ -26,6 +26,24 @@ export function createNodeSqliteAdapter(filename = ':memory:') {
         ? Number(info.lastInsertRowid)
         : (info.lastInsertRowid ?? null);
     },
+    async transaction(statements) {
+      if (!Array.isArray(statements) || statements.length === 0) return;
+      conn.exec('BEGIN');
+      try {
+        for (const item of statements) {
+          const params = Array.isArray(item.params) ? item.params : [];
+          conn.prepare(item.sql).run(...params);
+        }
+        conn.exec('COMMIT');
+      } catch (err) {
+        try {
+          conn.exec('ROLLBACK');
+        } catch {
+          // Ignore rollback error if transaction was already closed.
+        }
+        throw err;
+      }
+    },
     async close() {
       conn.close();
     },

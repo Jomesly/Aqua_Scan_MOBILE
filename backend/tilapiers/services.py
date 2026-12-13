@@ -107,23 +107,18 @@ class Services:
         username = (data.get("username") or "").strip().lower()
         if not username or len(data.get("password") or "") < 6:
             raise Invalid("Username is required and the password needs at least 6 characters.")
-        if data.get("role") not in auth.ROLES:
-            raise Invalid("Role must be caretaker, technician or admin.")
         if self.db.one("SELECT id FROM users WHERE username = ?", (username,)):
             raise Invalid("That username is taken.")
         uid = self.db.insert("users", {"username": username, "full_name": data.get("full_name") or username,
-                                       "role": data["role"], "pw_hash": auth.hash_password(data["password"])})
+                                       "role": "operator", "pw_hash": auth.hash_password(data["password"])})
         return self.get_user(uid)
 
     def get_user(self, uid):
-        u = self.db.one("SELECT id, username, full_name, role, active, created_at FROM users WHERE id = ?", (uid,))
+        u = self.db.one("SELECT id, username, full_name, active, created_at FROM users WHERE id = ?", (uid,))
         if not u:
             raise NotFound("User not found")
         u["active"] = bool(u["active"])
         return u
-
-    def list_users(self):
-        return [self.get_user(u["id"]) for u in self.db.all("SELECT id FROM users ORDER BY role, username")]
 
     def authenticate(self, username, password):
         u = self.db.one("SELECT * FROM users WHERE username = ? AND active = 1", ((username or "").strip().lower(),))
@@ -131,29 +126,22 @@ class Services:
             return None
         return self.get_user(u["id"])
 
-    def update_user(self, uid, data, acting_user_id):
-        user = self.get_user(uid)
-        values = {}
-        if "full_name" in data:
-            values["full_name"] = data["full_name"]
-        if "role" in data:
-            if data["role"] not in auth.ROLES:
-                raise Invalid("Unknown role.")
-            values["role"] = data["role"]
-        if "active" in data:
-            values["active"] = int(bool(data["active"]))
-        if data.get("password"):
-            if len(data["password"]) < 6:
-                raise Invalid("The password needs at least 6 characters.")
-            values["pw_hash"] = auth.hash_password(data["password"])
-        demoting = user["role"] == "admin" and (values.get("role", "admin") != "admin" or values.get("active") == 0)
-        if demoting:
-            admins = self.db.one("SELECT COUNT(*) n FROM users WHERE role = 'admin' AND active = 1")["n"]
-            if admins <= 1:
-                raise Invalid("At least one active administrator must remain.")
-        if uid == acting_user_id and values.get("active") == 0:
-            raise Invalid("You cannot deactivate your own account.")
-        self.db.update("users", uid, values)
+    def session_epoch(self, uid):
+        val = self.db.get_setting(f"session_epoch:{uid}", 0)
+        return val if isinstance(val, int) and not isinstance(val, bool) else 0
+
+    def bump_session_epoch(self, uid):
+        with self.db._lock:
+            next_ep = self.session_epoch(uid) + 1
+            self.db.set_setting(f"session_epoch:{uid}", next_ep)
+            return next_ep
+
+    def update_profile(self, uid, full_name):
+        self.get_user(uid)
+        name = (full_name or "").strip()
+        if not name or len(name) > 80:
+            raise Invalid("Full name must be 1 to 80 characters.")
+        self.db.update("users", uid, {"full_name": name})
         return self.get_user(uid)
 
     def change_password(self, uid, old, new):
@@ -163,6 +151,7 @@ class Services:
         if len(new or "") < 6:
             raise Invalid("The new password needs at least 6 characters.")
         self.db.update("users", uid, {"pw_hash": auth.hash_password(new)})
+        self.bump_session_epoch(uid)
 
     # ------------------------------------------------------------------ ponds
     POND_FIELDS = ("name", "location", "setup", "stocked_at", "stocked_count", "archived")
@@ -471,25 +460,11 @@ class Services:
             out.append({"pond": p, "latest": self._round_brief(latest) if latest else None,
                         "drafts": [r["id"] for r in rounds if r["status"] == "draft"],
                         "n_rounds": len(rounds)})
-        return {"ponds": out, "review_count": len(self.review_queue()["fish"]),
+        return {"ponds": out,
                 "screener": self.screener.info(), "weight_model": self.weight_model_info()["active"],
                 "thresholds_confirmed": bool(self.db.get_setting("thresholds_confirmed", False))}
 
-    # ------------------------------------------------------------------ technician
-    def review_queue(self):
-        fish = self.db.all(
-            "SELECT f.*, r.pond_id, r.sampled_at, r.status AS round_status, p.name AS pond_name FROM fish f "
-            "JOIN rounds r ON r.id = f.round_id JOIN ponds p ON p.id = r.pond_id "
-            "WHERE f.status IN (?, ?) AND f.tech_signs IS NULL ORDER BY f.status DESC, r.sampled_at DESC",
-            (health.REFER, health.WATCH))
-        rounds = self.db.all(
-            "SELECT r.*, p.name AS pond_name FROM rounds r JOIN ponds p ON p.id = r.pond_id "
-            "WHERE r.status = 'completed' AND (r.tech_health IS NULL OR r.tech_readiness IS NULL) "
-            "ORDER BY r.sampled_at DESC")
-        return {"fish": [{**self._fish_view(f), "pond_name": f["pond_name"], "sampled_at": f["sampled_at"]}
-                         for f in fish],
-                "rounds": [{**self._round_brief(r), "pond_name": r["pond_name"]} for r in rounds]}
-
+    # ------------------------------------------------------------------ verified label
     def review_fish(self, fish_id, signs, note, user):
         self.get_fish(fish_id)
         if signs not in TECH_SIGNS:
@@ -606,14 +581,23 @@ class Services:
         return load_benchmarks(self.settings.benchmarks_dir, self.screener.info())
 
     # ------------------------------------------------------------------ export / backup
-    def export_csv(self, kind):
+    def export_csv(self, kind, round_id=None):
         buf = io.StringIO()
         if kind == "fish":
-            rows = self.db.all(
+            sql = (
                 "SELECT p.name pond, r.id round_id, r.sampled_at, r.days_of_culture, f.code, f.source, f.cls, "
                 "f.conf, f.status, f.length_cm, f.area_cm2, f.est_weight_g, f.k, f.scale_weight_g, "
                 "f.ruler_length_cm, f.tech_signs, f.tech_note, f.sides FROM fish f JOIN rounds r ON r.id = f.round_id "
-                "JOIN ponds p ON p.id = r.pond_id ORDER BY r.sampled_at, f.id")
+                "JOIN ponds p ON p.id = r.pond_id"
+            )
+            params = ()
+            if round_id is not None:
+                if isinstance(round_id, bool) or not isinstance(round_id, int) or round_id <= 0:
+                    raise Invalid("round_id must be a positive integer.")
+                sql += " WHERE r.id = ?"
+                params = (round_id,)
+            sql += " ORDER BY r.sampled_at, f.id"
+            rows = self.db.all(sql, params)
         elif kind == "rounds":
             rows = []
             for r in self.db.all("SELECT r.*, p.name pond FROM rounds r JOIN ponds p ON p.id = r.pond_id "
@@ -656,10 +640,11 @@ class Services:
             try:
                 if not src.execute("SELECT name FROM sqlite_master WHERE name = 'users'").fetchone():
                     raise Invalid("The backup database has no users table.")
-                if not src.execute("SELECT 1 FROM users WHERE role = 'admin' AND active = 1").fetchone():
-                    raise Invalid("The backup has no active administrator.")
+                if not src.execute("SELECT 1 FROM users WHERE active = 1").fetchone():
+                    raise Invalid("The backup has no active user.")
                 with self.db._lock:
                     src.backup(self.db.conn)
+                    self.db._drop_role_check()
             finally:
                 src.close()
         uploads = self.settings.uploads_dir

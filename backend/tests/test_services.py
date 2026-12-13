@@ -1,10 +1,18 @@
+import io
+import sqlite3
+import zipfile
+from contextlib import closing
+from pathlib import Path
+
 import cv2
 import pytest
 from fakes import FakeScreener
 from synth import board_photo
 
+from tilapiers.auth import hash_password
 from tilapiers.db import Database
-from tilapiers.services import Services
+from tilapiers.seed import seed_base
+from tilapiers.services import Invalid, Services
 
 
 def _jpg(img):
@@ -14,15 +22,49 @@ def _jpg(img):
 @pytest.fixture
 def svc(settings):
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    s = Services(Database(settings.db_path), settings, FakeScreener("Red sores", 0.8), None)
-    s.update_thresholds({"board_width_cm": 38.0, "board_height_cm": 26.0}, "test", confirmed=False)
-    return s
+    with closing(Database(settings.db_path)) as db:
+        s = Services(db, settings, FakeScreener("Red sores", 0.8), None)
+        s.update_thresholds({"board_width_cm": 38.0, "board_height_cm": 26.0}, "test", confirmed=False)
+        yield s
 
 
 @pytest.fixture
 def rnd(svc):
     pond = svc.create_pond({"name": "Pond 1", "stocked_count": 1000, "stocked_at": "2026-06-01"})
-    return svc.create_round(pond["id"], {"days_of_culture": 120, "board_mode": True}, "caretaker")
+    return svc.create_round(pond["id"], {"days_of_culture": 120, "board_mode": True}, "operator")
+
+
+@pytest.fixture
+def legacy_database(tmp_path):
+    path = tmp_path / "legacy.db"
+    with closing(Database(path)) as db:
+        pond = db.insert("ponds", {"name": "Legacy pond", "created_at": 0})
+        round_id = db.insert("rounds", {
+            "pond_id": pond, "sampled_at": "2026-10-01", "created_by": "caretaker", "created_at": 0,
+        })
+        fish_id = db.insert("fish", {"round_id": round_id, "code": "Legacy fish", "created_at": 0})
+        db.insert("photos", {"fish_id": fish_id, "side": "A", "path": "uploads/legacy.jpg", "ok": 1, "created_at": 0})
+
+    users = [
+        (4, "caretaker", "Legacy Caretaker", "caretaker", hash_password("legacy-password"), 1, 123.5),
+        (7, "technician", "Legacy Technician", "technician", "tech-hash", 0, 124.5),
+        (9, "admin", "Legacy Administrator", "admin", "admin-hash", 0, 125.5),
+    ]
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executescript("""
+            DROP TABLE users;
+            CREATE TABLE users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                full_name TEXT,
+                role TEXT NOT NULL CHECK (role IN ('caretaker', 'technician', 'admin')),
+                pw_hash TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at REAL NOT NULL
+            );
+        """)
+        conn.executemany("INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?)", users)
+    return path, users, round_id
 
 
 def test_upload_side_a_screens_and_measures(svc, rnd):
@@ -65,7 +107,7 @@ def test_snapshot_unchanged_after_cutoff_change(svc, rnd):
     fish = svc.add_fish(rnd["id"])
     svc.upload_photo(fish["id"], "A", _jpg(board_photo()))
     before = svc.complete_round(rnd["id"])["assessment"]
-    svc.update_thresholds({"referral_conf": 0.95, "target_weight_g": 10}, "admin", confirmed=False)
+    svc.update_thresholds({"referral_conf": 0.95, "target_weight_g": 10}, "operator", confirmed=False)
     after = svc.get_round(rnd["id"])["assessment"]
     assert after == before
     assert after["health"]["status"] == "Refer to technician"
@@ -79,13 +121,14 @@ def test_biomass_uses_count(svc, rnd):
 
 
 def test_users_authenticate(svc):
-    svc.create_user({"username": "ana", "password": "secret123", "role": "caretaker", "full_name": "Ana"})
-    assert svc.authenticate("ana", "secret123")["role"] == "caretaker"
-    assert svc.authenticate("ana", "wrong") is None
+    created = svc.create_user({"username": "operator", "password": "secret123", "full_name": "Operator"})
+    assert "role" not in created
+    assert svc.authenticate("operator", "secret123") == created
+    assert svc.authenticate("operator", "wrong") is None
 
 
 def test_threshold_history_records_changes(svc):
-    svc.update_thresholds({"target_weight_g": 280}, "admin", confirmed=True)
+    svc.update_thresholds({"target_weight_g": 280}, "operator", confirmed=True)
     meta = svc.thresholds_meta()
     assert meta["values"]["target_weight_g"] == 280
     assert meta["confirmed"] is True
@@ -95,16 +138,60 @@ def test_threshold_history_records_changes(svc):
 @pytest.mark.parametrize("changes", [{"det_conf": 5}, {"ready_share": 2}, {"min_screened_share": -0.1},
                                      {"target_weight_g": 0}, {"det_conf": "abc"}])
 def test_out_of_range_cutoffs_rejected(svc, changes):
-    from tilapiers.services import Invalid
     with pytest.raises(Invalid):
-        svc.update_thresholds(changes, "admin")
+        svc.update_thresholds(changes, "operator")
 
 
-def test_technician_records_defect_codes_not_disease_codes(svc, rnd):
+def test_verified_label_accepts_defect_codes_and_rejects_disease_codes(svc, rnd):
     fish = svc.add_fish(rnd["id"])
-    assert svc.review_fish(fish["id"], "red_sores", None, "tech")["tech_signs"] == "red_sores"
-    with pytest.raises(Exception):
-        svc.review_fish(fish["id"], "tilv", None, "tech")
+    assert svc.review_fish(fish["id"], "red_sores", None, "operator")["tech_signs"] == "red_sores"
+    with pytest.raises(Invalid):
+        svc.review_fish(fish["id"], "tilv", None, "operator")
+
+
+def test_migrates_legacy_users_table(legacy_database):
+    path, users, round_id = legacy_database
+    expected = [(*row[:3], "operator", *row[4:]) for row in users]
+    for _ in range(2):
+        with closing(Database(path)) as db:
+            sql = db.one("SELECT sql FROM sqlite_master WHERE name = ?", ("users",))["sql"]
+            assert "CHECK" not in sql.upper()
+            rows = db.all("SELECT id, username, full_name, role, pw_hash, active, created_at FROM users ORDER BY id")
+            assert [tuple(row.values()) for row in rows] == expected
+            assert db.one("SELECT created_by FROM rounds WHERE id = ?", (round_id,)) == {"created_by": "caretaker"}
+            assert db.one("SELECT side, path FROM photos") == {"side": "A", "path": "uploads/legacy.jpg"}
+
+
+@pytest.mark.parametrize("active_user", [True, False])
+def test_restore_legacy_backup(svc, legacy_database, active_user):
+    path, _, round_id = legacy_database
+    if not active_user:
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.execute("UPDATE users SET active = 0")
+    raw_photo = b"legacy photo"
+    backup = io.BytesIO()
+    with zipfile.ZipFile(backup, "w") as archive:
+        archive.write(path, "tilapiers.db")
+        archive.writestr("uploads/legacy.jpg", raw_photo)
+
+    if not active_user:
+        with pytest.raises(Invalid, match=r"^The backup has no active user\.$"):
+            svc.restore_zip(backup.getvalue())
+        assert svc.list_ponds() == []
+        return
+
+    svc.restore_zip(backup.getvalue())
+    with closing(Database(svc.settings.db_path)) as db:
+        restored = Services(db, svc.settings, FakeScreener(), None)
+        assert db.all("SELECT username, role FROM users WHERE active = 1") == [
+            {"username": "caretaker", "role": "operator"}
+        ]
+        assert "CHECK" not in db.one("SELECT sql FROM sqlite_master WHERE name = ?", ("users",))["sql"].upper()
+        fish = restored.get_round(round_id)["fish"][0]
+        assert fish["code"] == "Legacy fish"
+        assert Path(restored.photo_file(fish["photos"][0]["id"], "raw")).read_bytes() == raw_photo
+        seed_base(restored, demo=True)
+        assert restored.authenticate("operator", "operator123")["username"] == "operator"
 
 
 def test_old_disease_labels_are_converted_when_the_database_opens(settings):

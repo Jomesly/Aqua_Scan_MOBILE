@@ -73,19 +73,8 @@
     "segmentation": "classical (interim)",
     "demo_accounts": [
       {
-        "username": "caretaker",
-        "password": "caretaker123",
-        "role": "caretaker"
-      },
-      {
-        "username": "technician",
-        "password": "technician123",
-        "role": "technician"
-      },
-      {
-        "username": "admin",
-        "password": "admin123",
-        "role": "admin"
+        "username": "operator",
+        "password": "operator123"
       }
     ]
   },
@@ -109,7 +98,7 @@
     "health": "Refer to technician",
     "readiness": "Insufficient data"
   },
-  "technician_queue_and_save": "passed (simulated review in isolated rehearsal data)",
+  "verified_check_and_save": "passed (optional verified check in isolated rehearsal data)",
   "evaluation": "loaded",
   "csv_exports": "passed",
   "board_and_backup_downloads": "passed",

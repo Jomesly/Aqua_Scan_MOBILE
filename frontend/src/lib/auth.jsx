@@ -31,12 +31,3 @@ export function AuthProvider({ children }) {
 }
 
 export const useAuth = () => useContext(AuthCtx);
-
-export const can = {
-  sample: (u) => u && (u.role === 'caretaker' || u.role === 'admin'),
-  review: (u) => u && (u.role === 'technician' || u.role === 'admin'),
-  evaluate: (u) => u && (u.role === 'technician' || u.role === 'admin'),
-  admin: (u) => u && u.role === 'admin',
-};
-
-export const ROLE_LABEL = { caretaker: 'Caretaker', technician: 'Technician', admin: 'Administrator' };

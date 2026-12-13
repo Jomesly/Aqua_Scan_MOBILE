@@ -1,4 +1,4 @@
-"""First-start data: an administrator, FAQ and About Us pages, and (demo mode only)
+"""First-start data: an operator account, FAQ and About Us pages, and (demo mode only)
 two example ponds with several completed sampling rounds. Everything the demo
 creates is stored with source='demo' and labeled "Demo data" in the UI."""
 
@@ -40,8 +40,8 @@ FAQS = """## Setting up the sampling station
 
 ## What do "provisional" and "demo data" mean?
 - **Provisional cutoff**: the value has not been confirmed with the BFAR technician yet.
-- **Provisional weight model**: weights come from a standard length-weight curve until enough fish with scale weights are recorded and the administrator fits the regression.
-- **Demo data**: example records created for presentations. They are never mixed into real results unless an administrator chooses to.
+- **Provisional weight model**: weights come from a standard length-weight curve until enough fish with scale weights are recorded and you fit the regression.
+- **Demo data**: example records created for presentations. They are never mixed into real results unless you choose to.
 """
 
 ABOUT = """**Tilapiers** is a smart, web-based hybrid framework of YOLO detectors, image-analysis measurements, regression models and rule-based logic. It supports health monitoring, weight estimation and harvest readiness assessment in outdoor Nile tilapia (*Oreochromis niloticus*) ponds.
@@ -62,16 +62,26 @@ CS 307 Thesis · Adviser: Ms. Janice Capule · in cooperation with BFAR
 """
 
 
+LEGACY_DEMO_USERNAMES = ("caretaker", "technician", "admin")
+
+
 def seed_base(svc, demo=False):
-    if not svc.db.one("SELECT id FROM users LIMIT 1"):
+    if not svc.db.one("SELECT id FROM users WHERE username = ?", ("operator",)):
         if demo:
-            for role in ("admin", "caretaker", "technician"):
-                svc.create_user({"username": role, "password": role + "123", "role": role,
-                                 "full_name": {"admin": "Administrator", "caretaker": "Pond Caretaker",
-                                               "technician": "BFAR Technician"}[role]})
+            pw = "operator123"
         else:
-            pw = os.environ.get("TILAPIERS_ADMIN_PASSWORD", "admin123")
-            svc.create_user({"username": "admin", "password": pw, "role": "admin", "full_name": "Administrator"})
+            pw = (
+                os.environ.get("TILAPIERS_OPERATOR_PASSWORD")
+                or os.environ.get("TILAPIERS_ADMIN_PASSWORD")
+                or "operator123"
+            )
+        svc.create_user({"username": "operator", "password": pw, "full_name": "Operator"})
+    if demo:
+        for legacy in LEGACY_DEMO_USERNAMES:
+            row = svc.db.one("SELECT id FROM users WHERE username = ? AND active = 1", (legacy,))
+            if row:
+                svc.db.run("UPDATE users SET active = 0 WHERE id = ?", (row["id"],))
+                svc.bump_session_epoch(row["id"])
     if not svc.db.one("SELECT key FROM content WHERE key = 'faqs'"):
         svc.set_content("faqs", "Frequently asked questions", FAQS)
     if not svc.db.one("SELECT key FROM content WHERE key = 'about'"):
@@ -105,7 +115,7 @@ def seed_demo(svc):
             rnd = svc.create_round(pond["id"], {"sampled_at": (stocked + timedelta(days=doc)).isoformat(),
                                                 "days_of_culture": doc, "board_mode": True,
                                                 "capture_condition": CONDITIONS[(r_i + p_i) % 3]},
-                                   "caretaker", source="demo")
+                                   "operator", source="demo")
             mean = _mean_weight(doc, growth)
             latest = r_i == len(days) - 1
             for k in range(FISH_PER_ROUND):
@@ -138,9 +148,9 @@ def seed_demo(svc):
             if (p_i, r_i) == (0, 2):
                 tech_r = "Approaching"  # one disagreement, as in real life
             svc.set_round_assessment(rid, tech_h if tech_h in ("Normal", "Watch", "Refer to technician") else None,
-                                     tech_r, "technician")
+                                     tech_r, "operator")
             for f in svc.db.all("SELECT id, cls FROM fish WHERE round_id = ? LIMIT 6", (rid,)):
-                svc.review_fish(f["id"], "none" if f["cls"] == health.HEALTHY else "red_sores", None, "technician")
+                svc.review_fish(f["id"], "none" if f["cls"] == health.HEALTHY else "red_sores", None, "operator")
         elif p_i == 0:
-            svc.set_round_assessment(rid, health.NORMAL, "Ready", "technician")
+            svc.set_round_assessment(rid, health.NORMAL, "Ready", "operator")
     svc.db.set_setting("demo_seeded", json.dumps(True))

@@ -1,9 +1,9 @@
 import { Link } from 'react-router-dom';
-import { Camera, CheckCircle2, ChevronRight, Fish, PencilLine, Stethoscope, TriangleAlert, Weight } from 'lucide-react';
+import { Camera, CheckCircle2, ChevronRight, Fish, PencilLine, TriangleAlert, Weight } from 'lucide-react';
 import { Empty, LoadError, Loading, Notice, Stat } from '../components/ui';
 import { DemoTag, HealthBadge, ReadinessBadge } from '../components/Status';
 import { useResource } from '../lib/api';
-import { can, useAuth } from '../lib/auth';
+import { useAuth } from '../lib/auth';
 import { fmtDate, fmtNum } from '../lib/format';
 
 function PondCard({ item }) {
@@ -53,7 +53,7 @@ function Overview({ data }) {
     { icon: Fish, label: 'Ponds monitored', value: data.ponds.length, foot: `${latest.length} with a completed round` },
     { icon: Weight, label: 'Standing biomass', value: fmtNum(biomass, 0), unit: 'kg', foot: 'Sum of latest estimates' },
     { icon: CheckCircle2, label: 'Ready to harvest', value: ready, unit: `of ${data.ponds.length}`, foot: 'All readiness indicators met', tone: ready ? 'good' : '' },
-    { icon: TriangleAlert, label: 'Ponds needing attention', value: flagged, foot: data.review_count ? `${data.review_count} fish waiting for review` : 'Nothing waiting for review', tone: flagged ? 'crit' : '' },
+    { icon: TriangleAlert, label: 'Ponds needing attention', value: flagged, foot: flagged ? 'Watch or Refer to technician' : 'All monitored ponds normal', tone: flagged ? 'crit' : '' },
   ];
   return (
     <section className="kpis" aria-label="Farm overview">
@@ -84,14 +84,11 @@ export default function Dashboard() {
           <h1>{greet}, {user.full_name.split(' ')[0]}</h1>
           <p>Latest Health and Harvest readiness status of each pond, from its most recent completed sampling round.</p>
         </div>
-        <div className="page-actions">
-          {can.review(user) && data.review_count > 0 && (
-            <Link className="btn" to="/review"><Stethoscope size={18} aria-hidden="true" />{data.review_count} fish to review</Link>
-          )}
-          {can.sample(user) && (
-            <Link className="btn primary" to="/sample"><Camera size={18} aria-hidden="true" />Start sampling round</Link>
-          )}
-        </div>
+        {data.ponds.length > 0 && (
+          <div className="page-actions">
+            <Link className="btn primary" to="/sample"><Camera size={18} aria-hidden="true" />Start scan</Link>
+          </div>
+        )}
       </div>
 
       {data.ponds.length > 0 && <Overview data={data} />}
@@ -103,13 +100,17 @@ export default function Dashboard() {
         <Notice kind="warn">
           {!data.thresholds_confirmed && <>Status cutoffs are <strong>provisional</strong> until confirmed with the BFAR technician. </>}
           {data.weight_model?.provisional && <>Weights use the <strong>provisional length–weight curve</strong> until the regression is fitted. </>}
-          {can.admin(user) && <Link to="/maintenance">Open Maintenance</Link>}
+          <Link to="/settings">Open Settings</Link>
         </Notice>
       )}
 
       {data.ponds.length === 0 ? (
-        <Empty icon={Fish} title="No ponds yet">
-          {can.admin(user) ? 'Add the first pond in Maintenance.' : 'Ask the administrator to add your ponds.'}
+        <Empty
+          icon={Fish}
+          title="No ponds yet"
+          action={<Link className="btn primary" to="/ponds">Add your first pond</Link>}
+        >
+          Add a pond with its stocking details to start scanning fish.
         </Empty>
       ) : (
         <>

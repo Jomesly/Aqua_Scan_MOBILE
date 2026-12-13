@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { KeyRound, LogOut, Save } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { BookOpen, CircleHelp, KeyRound, LogOut, Save } from 'lucide-react';
 import { Button, Card, Field, Notice, useToast } from '../components/ui';
 import { api } from '../lib/api';
-import { ROLE_LABEL, useAuth } from '../lib/auth';
+import { useAuth } from '../lib/auth';
 
 export default function Profile() {
   const { user, refresh, logout } = useAuth();
@@ -30,7 +31,8 @@ export default function Profile() {
     try {
       await api.post('/api/profile/password', { current_password: pw.current_password, new_password: pw.new_password });
       setPw({ current_password: '', new_password: '', confirm: '' });
-      toast('Password changed');
+      toast('Password changed. Please log in again.');
+      await refresh(); // the change revokes this session, so this sends the user to the login page
     } catch (err) { setError(err.message); } finally { setBusy(null); }
   };
 
@@ -39,7 +41,7 @@ export default function Profile() {
       <div className="page-head">
         <span className="eyebrow">Profile</span>
         <h1>{user.full_name}</h1>
-        <p>Signed in as <strong>{user.username}</strong> · {ROLE_LABEL[user.role]}</p>
+        <p>Signed in as <strong>{user.username}</strong></p>
       </div>
       {error && <Notice kind="error">{error}</Notice>}
       <div className="grid-2">
@@ -69,6 +71,12 @@ export default function Profile() {
           </form>
         </Card>
       </div>
+      <Card title="Help & information">
+        <div className="row wrap">
+          <Link to="/faqs" className="btn"><CircleHelp size={18} aria-hidden="true" />FAQs</Link>
+          <Link to="/about" className="btn"><BookOpen size={18} aria-hidden="true" />About Us</Link>
+        </div>
+      </Card>
       <div><Button className="ghost" icon={LogOut} onClick={logout}>Log out</Button></div>
     </div>
   );

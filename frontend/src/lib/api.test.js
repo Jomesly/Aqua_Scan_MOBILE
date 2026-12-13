@@ -5,7 +5,7 @@ import { SERVER_URL_STORAGE_KEY, SESSION_TOKEN_STORAGE_KEY } from './serverConfi
 
 const SERVER_URL = 'http://192.168.1.50:8000/tilapiers';
 const TOKEN = 'test-session-token';
-const USER = { id: 1, username: 'caretaker' };
+const USER = { id: 1, username: 'operator' };
 const SYSTEM = {
   demo: false,
   screener: { name: 'test-screener', available: true, error: null, classes: [], path: null },

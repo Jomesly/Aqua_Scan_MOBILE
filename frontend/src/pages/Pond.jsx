@@ -1,37 +1,88 @@
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Camera, ChevronLeft, LineChart as LineIcon, ListChecks } from 'lucide-react';
-import { Card, Empty, LoadError, Loading, Stat } from '../components/ui';
+import { Archive, Camera, ChevronLeft, LineChart as LineIcon, ListChecks, Pencil } from 'lucide-react';
+import { Button, Card, Empty, LoadError, Loading, Notice, Stat, useToast } from '../components/ui';
 import { DemoTag, HealthBadge, ReadinessBadge } from '../components/Status';
 import { GrowthChart } from '../components/charts';
 import { CriteriaList } from '../components/Assessment';
-import { useResource } from '../lib/api';
-import { can, useAuth } from '../lib/auth';
+import { cleanPondPayload, PondForm } from './Ponds';
+import { api, useResource } from '../lib/api';
 import { fmtDate, fmtNum, fmtPct } from '../lib/format';
 
 export default function Pond() {
   const { pondId } = useParams();
-  const { user } = useAuth();
   const { data, error, loading, reload } = useResource(`/api/ponds/${pondId}`, { deps: [pondId] });
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(null);
+  const [actError, setActError] = useState(null);
+  const toast = useToast();
+
   if (loading && !data) return <Loading />;
   if (error && !data) return <LoadError error={error} onRetry={reload} />;
   const { pond, latest, rounds, growth, points } = data;
   const a = latest?.assessment;
   const t = a?.thresholds;
 
+  const savePond = async (p) => {
+    setBusy('save');
+    setActError(null);
+    try {
+      await api.patch(`/api/ponds/${pond.id}`, cleanPondPayload(p));
+      toast('Pond saved');
+      setEditing(false);
+      reload();
+    } catch (e) {
+      setActError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const toggleArchive = async () => {
+    setBusy('archive');
+    setActError(null);
+    try {
+      await api.patch(`/api/ponds/${pond.id}`, { archived: !pond.archived });
+      toast(pond.archived ? 'Pond restored' : 'Pond archived');
+      reload();
+    } catch (e) {
+      setActError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <div className="stack">
-      <Link to="/" className="back-link"><ChevronLeft size={18} aria-hidden="true" />Dashboard</Link>
+      <Link to="/ponds" className="back-link"><ChevronLeft size={18} aria-hidden="true" />Ponds</Link>
       <div className="page-head row-between wrap">
         <div>
-          <span className="eyebrow">Pond {pond.source === 'demo' && <DemoTag />}</span>
+          <span className="eyebrow">
+            Pond {pond.source === 'demo' && <DemoTag />}
+            {pond.archived && <span className="tag">Archived</span>}
+          </span>
           <h1>{pond.name}</h1>
           <p>{[pond.setup, pond.location, pond.stocked_at && `stocked ${fmtDate(pond.stocked_at)}`,
             pond.stocked_count && `${pond.stocked_count.toLocaleString()} fish`].filter(Boolean).join(' · ')}</p>
         </div>
-        {can.sample(user) && (
-          <Link className="btn primary" to={`/sample?pond=${pond.id}`}><Camera size={18} aria-hidden="true" />New sampling round</Link>
-        )}
+        <div className="page-actions">
+          <Button className="sm" icon={Pencil} onClick={() => setEditing((v) => !v)}>{editing ? 'Close' : 'Edit'}</Button>
+          <Button className="sm ghost" icon={Archive} busy={busy === 'archive'} onClick={toggleArchive}>
+            {pond.archived ? 'Restore' : 'Archive'}
+          </Button>
+          {!pond.archived && (
+            <Link className="btn primary" to={`/sample?pond=${pond.id}`}><Camera size={18} aria-hidden="true" />Start scan</Link>
+          )}
+        </div>
       </div>
+
+      {actError && <Notice kind="error">{actError}</Notice>}
+
+      {editing && (
+        <Card title={`Edit ${pond.name}`}>
+          <PondForm key={pond.id} initial={pond} onSave={savePond} onCancel={() => setEditing(false)} busy={busy === 'save'} />
+        </Card>
+      )}
 
       {a ? (
         <div className="grid-2">
@@ -74,7 +125,7 @@ export default function Pond() {
             <table className="data">
               <thead>
                 <tr><th>Date</th><th className="num">Day</th><th className="num">Fish</th><th className="num">Avg g</th>
-                  <th>Health</th><th>Readiness</th><th>Technician</th></tr>
+                  <th>Health</th><th>Readiness</th><th>Your check</th></tr>
               </thead>
               <tbody>
                 {rounds.map((r) => (

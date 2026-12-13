@@ -35,7 +35,17 @@ export default function NewRound() {
 
   if (loading && !ponds) return <Loading />;
   if (error) return <LoadError error={error} onRetry={reload} />;
-  if (!ponds.length) return <Empty icon={Trees} title="No ponds yet">The administrator adds ponds in Maintenance.</Empty>;
+  if (!ponds.length) {
+    return (
+      <Empty
+        icon={Trees}
+        title="No ponds yet"
+        action={<Link className="btn primary" to="/ponds">Add your first pond</Link>}
+      >
+        Add a pond before starting a scan.
+      </Empty>
+    );
+  }
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const submit = async (e) => {

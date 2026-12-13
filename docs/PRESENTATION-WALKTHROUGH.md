@@ -4,13 +4,13 @@ Prepared 6 November 2026. Target duration: **9 minutes 20 seconds**, leaving 40 
 
 ## What the audience should understand
 
-Tilapiers helps a caretaker record a sampling round, screen photographed Nile tilapia for visible defects, and review pond health, estimated weight and harvest readiness. The technician checks flagged results; the administrator maintains the system.
+Tilapiers helps a pond operator record a sampling round, screen photographed Nile tilapia for visible defects with immediate output, and review pond health, estimated weight, harvest readiness, and exports from one operator account.
 
-Show one connected workflow: **pond overview → sampling → photo screening → saved results → technician review → evaluation and records**.
+Show one connected workflow: **pond overview → scan → immediate fish output → saved results & round CSV export → optional verified check → results & accuracy / settings**.
 
 Use two distinct demonstrations:
 
-- **Live screening:** upload the included public test photos without a board. Show actual model processing, saved results and review. Length, estimated weight and K are unavailable; harvest readiness is Insufficient data. This is expected.
+- **Live screening:** upload the included public test photos without a board. Show actual model processing, immediate fish results, saved results, optional verified check, and round CSV export. Length, estimated weight and K are unavailable; harvest readiness is Insufficient data. This is expected.
 - **Growth and readiness:** open the seeded pond history and explain its example measurements and five readiness indicators. Say “demo records.” This does not demonstrate new measurements from the public photos.
 
 If you want to demonstrate live length and weight measurement too, first rehearse with your own real fish photos on the correctly calibrated board. No verified real board-photo pair was established in this rehearsal, so that live measurement demonstration remains to be checked.
@@ -28,8 +28,8 @@ If you want to demonstrate live length and weight measurement too, first rehears
 
    Do not start a second server on port 8000. If you deliberately need a fresh **demo database**, first stop the existing server with Ctrl+C, back up records you need, and only then use `-Reset`. Reset removes the existing demo database and uploaded demo photos.
 
-3. Log in as **Administrator** using the demo account button, then **Log in**. Manual credentials: `admin` / `admin123`.
-4. Open **Maintenance → Ponds → Add pond** and create a separate pond named **Presentation screening**. Leave unknown stocking and count values blank. This keeps the new screening round separate from the seeded ponds you will use to explain growth.
+3. Log in using **Use demo account**, then **Log in**. Manual credentials: `operator` / `operator123`.
+4. Open **Ponds → Add pond** and create a separate pond named **Presentation screening**. Leave unknown stocking and count values blank. This keeps the new screening round separate from the seeded ponds you will use to explain growth.
 5. Check the two seeded ponds. On a fresh demo database, Pond 1 shows Normal / Ready and Pond 2 shows Refer to technician / Approaching. Check the actual screen before promising a particular result if the database has been changed.
 6. Open `docs/demo-photos/` in File Explorer. Identify these four files:
    - `fish5-no-defect-sideA.jpg`
@@ -40,9 +40,9 @@ If you want to demonstrate live length and weight measurement too, first rehears
 8. These are public demonstration inputs. Their A/B filenames organize upload slots; do not assert that their specimen identity or pairing has been independently verified. Actual field collection must photograph both sides of the same fish.
 9. Practise the full workflow once. Public test photographs can display quality notes while still being screened. In sampling-board mode, failed quality or marker checks require a retake.
 10. Test your recording tool with a 20-second clip. Confirm that the app, cursor, each speaker and microphone audio are captured. All members must be present; use cameras and unmute while speaking as much as possible, as instructed.
-11. Log out after preparation. Start recording on the title slide or `/welcome`. Do not use multiple ordinary browser tabs to keep different roles signed in: they share the session cookie. Demonstrate the role changes by logging out and back in.
+11. Log out after preparation. Start recording on the title slide or `/welcome`.
 
-The role buttons on the login page fill the form; you must still press **Log in**.
+The **Use demo account** button on the login page fills the form; you must still press **Log in**.
 
 ## Timed presentation and exact demo clicks
 
@@ -58,7 +58,7 @@ Opening rehearsal cue:
 
 Explain who uses it and why consistent sampling records matter. State the three modules: health monitoring, weight estimation and harvest readiness. Avoid reading the long thesis title word for word.
 
-Memory cues: **caretaker — sampling — decisions**.
+Memory cues: **operator — scan — immediate output**.
 
 ### 1:15–2:00 — Presenter B: how the program works
 
@@ -72,11 +72,11 @@ The currently loaded detector is **YOLOv8s**. The outline uses **classical image
 
 Memory cues: **photo — Python processing — stored result**.
 
-### 2:00–2:45 — Presenter C: caretaker and pond overview
+### 2:00–2:45 — Presenter C: login and pond overview
 
-Introduce yourself: “I'm [full name], and I will demonstrate a caretaker's sampling workflow.”
+Introduce yourself: “I'm [full name], and I will demonstrate the sampling workflow.”
 
-1. Open **Log in**. Click **Caretaker**, then **Log in** (`caretaker` / `caretaker123`).
+1. Open **Log in**. Click **Use demo account**, then **Log in** (`operator` / `operator123`).
 2. Point out the Dashboard's ponds and their health/readiness statuses.
 3. Open **Pond 1 - Earthen (demo)**.
 4. Show average weight, growth history and the five harvest indicators: target-size share, weight uniformity, growth, mean K and days of culture.
@@ -84,13 +84,13 @@ Introduce yourself: “I'm [full name], and I will demonstrate a caretaker's sam
 
 Rehearsal cue:
 
-> “These are seeded example records showing several sampling rounds. Readiness combines five indicators and checks pond health. This is decision support; the caretaker and technician make the final harvest decision.”
+> “These are seeded example records showing several sampling rounds. Readiness combines five indicators and checks pond health. This is decision support; the operator and BFAR technician make the final harvest decision.”
 
 Do this before the live upload so the audience sees the complete measurement/history module while its source is clear.
 
 ### 2:45–5:15 — Presenter C: create a round and upload two examples
 
-1. Go to **Sample** in the sidebar.
+1. Go to **Scan** in the navigation.
 2. Select **Presentation screening**.
 3. Keep the current sampling date. Leave unknown Days of culture and Stocked or counted fish values blank. Select the capture condition only if known; explain that these are public test inputs. Add a note such as **Public photo screening demonstration**.
 4. Under **Photo source**, choose **Public / test photos (no board)**. This is essential: these photographs have no board markers.
@@ -99,7 +99,7 @@ Do this before the live upload so the audience sees the complete measurement/his
 7. Upload `fish5-no-defect-sideB.jpg` in **Side B**, then wait again. Point out **2 of 2 photos**.
 8. Explain Healthy / Normal: no visible defect was flagged in these inputs. Confidence is a model score for the detection, not overall system accuracy.
 9. Click **Add fish** again. Upload `fish1-skin-erosion-sideA.jpg` and `fish1-skin-erosion-sideB.jpg` into the new fish's A/B slots, waiting after each upload.
-10. Show the marked photograph, Skin erosion label and Refer to technician status. Distinguish the **screening class** from the **action status**.
+10. Show the marked photograph, immediate Skin erosion label, Refer to technician status, and “Board off: no size or weight” note right below the photo slots. Distinguish the **screening class** from the **action status**.
 11. Leave Scale weight and Ruler total length blank because no physical measurements are known for these public inputs.
 
 Rehearsal cues:
@@ -128,49 +128,47 @@ Rehearsal cue:
 
 > “Completing the round saves its results. Because these photos have no calibrated board, the program leaves measurement-based results unavailable. It does not invent a weight or harvest recommendation.”
 
-Memory cues for the complete caretaker demo: **pond — both slots — compare — save**.
+Memory cues for the complete scan demo: **pond — both slots — immediate output — save**.
 
-### 5:45–6:45 — Presenter D: technician review
+### 5:45–6:45 — Presenter D: optional verified check and round CSV export
 
-Introduce yourself: “I'm [full name], and I will demonstrate technician review and explain our evaluation.”
+Introduce yourself: “I'm [full name], and I will demonstrate recording a verified check, exporting the round, and reviewing our evaluation.”
 
-1. Click **Log out** in the top bar.
-2. Click **Technician**, then **Log in** (`technician` / `technician123`).
-3. Open **Review** and find the new fish under **Presentation screening**. Do not accidentally choose one of the seeded fish with no photograph.
-4. Point out the photograph, screening flag and referral reason.
-5. Select the visible-defect option that matches your demonstration observation, e.g. **Skin erosion**. Enter **Simulated presentation review** in the optional note.
-6. Click **Record check**. Show that the fish leaves the pending queue.
+1. On the completed round page, click **Export this round (CSV)** to show round-scoped CSV export.
+2. In the **Sampled fish** table, find the flagged fish and open its **Your check** dropdown.
+3. Select the visible-defect option that matches your demonstration observation, e.g. **Skin erosion**.
+4. Optionally expand **Your pond check (optional)** to show how an independent pond health/readiness check can be recorded for evaluation.
 
 Rehearsal cue:
 
-> “The technician can record a visible-defect check and a note. This is a simulated review for the demonstration, not a new expert validation. Recording the check clears the pending task and retains the original system screening result.”
+> “Because Tilapiers uses a single operator account, there is no separate review queue to log into. You can still record an optional verified check per fish or per round so we have ground-truth labels for accuracy evaluation.”
 
-A saved check does not automatically clear pond health or authorize harvest. For actual evaluation, the technician should make an independent assessment before seeing the system's result where possible; a presenter copying the model result is not independent ground truth.
+A saved check does not automatically clear pond health or authorize harvest. For actual evaluation, record an independent check before seeing the system's result where possible; a presenter copying the model result is not independent ground truth.
 
-### 6:45–7:35 — Presenter D: evaluation
+### 6:45–7:35 — Presenter D: results & accuracy (evaluation)
 
-1. Open **Evaluation**.
+1. Open **Settings**, then click **Open results** on the **Results & accuracy** card (`/evaluation`).
 2. Point out **Deployed screening model** and distinguish detector benchmarks from current agreement statistics.
 3. Briefly explain precision (correctness of flagged detections) and recall (how many reference detections are found). Do not call either one overall system accuracy.
 4. Point out **Include demo data**. Turn it off to show the distinction between example records and non-seeded records; do not describe a public-photo rehearsal or simulated check as field validation just because it is not seeded.
-5. Click **Fish CSV** to demonstrate an exported record. You do not need to open a spreadsheet during the timed presentation.
+5. Click **Fish CSV** to demonstrate a full exported record. You do not need to open a spreadsheet during the timed presentation.
 
 Rehearsal cue:
 
-> “The page separates detector benchmarks, technician agreement and measurement errors. We distinguish seeded examples from field evidence. Our demonstration shows the workflow; independent evaluation is needed to support performance claims.”
+> “The page separates detector benchmarks, agreement with your recorded checks and measurement errors. We distinguish seeded examples from field evidence. Our demonstration shows the workflow; independent evaluation is needed to support performance claims.”
 
 The benchmark tables are stored study results, not tests rerun by the live upload. The training-curve statistics are validation metrics, not a substitute for held-out test performance. Do not describe synthetic/demo weight-fit results as field accuracy. Red-sores screening is a known weaker class in the stored benchmark despite the high confidence on this particular example.
 
-### 7:35–8:10 — Presenter D: administrator support
+### 7:35–8:10 — Presenter D: ponds and settings
 
-1. Log out, then **Administrator → Log in** (`admin` / `admin123`).
-2. Open **Maintenance**.
-3. Briefly show **Ponds**, **Users**, **Board** and **Backup**.
+1. Open **Ponds** to show pond creation, editing, and archiving.
+2. Open **Settings**.
+3. Briefly show **Cutoffs**, **Weight model**, **Board**, **Backup**, and **Pages**.
 4. If time permits, click **Backup → Download backup**. Keep restoration for rehearsal or a later question; it replaces current records.
 
 Rehearsal cue:
 
-> “The administrator manages ponds, accounts, cutoffs, the measurement board and backups. The board establishes image scale; saved records and exports support later review.”
+> “Everything is managed from one operator account: ponds under Ponds, and cutoffs, the weight model, printable sampling board, backups and help pages under Settings. The board establishes image scale; saved records and exports support later review.”
 
 Do not spend the main demo refitting the weight model, changing cutoffs or restoring backups. Those actions change later results. Demonstrate them separately if specifically requested, after rehearsing the exact action.
 
@@ -178,7 +176,7 @@ Do not spend the main demo refitting the weight model, changing cutoffs or resto
 
 Return to the final slide. Give the concrete contribution and current limits:
 
-> “Tilapiers connects sampling, visible-defect screening, recorded measurements and technician review in one workflow. In this prototype, the deployed detector is YOLOv8s and the fish outline uses classical image processing. Our next validation step is independent local fish data and technician-confirmed cutoffs. The system supports human judgment and does not diagnose a disease or decide when to harvest.”
+> “Tilapiers connects sampling, immediate visible-defect screening, recorded measurements, optional verified checks and exports in one single-operator workflow. In this prototype, the deployed detector is YOLOv8s and the fish outline uses classical image processing. Our next validation step is independent local fish data and technician-confirmed cutoffs. The system supports human judgment and does not diagnose a disease or decide when to harvest.”
 
 If asked about fin lesions: **the current model does not separately classify fin versus body lesions**. Its current visible outputs are Healthy, Skin erosion and Red sores. Do not present the earlier fin-only dataset merge or new training split as completed work; no new fin-specific model was established here.
 
@@ -214,7 +212,7 @@ Use short keywords and screenshots. Practise the opening and handoff sentences; 
 - Backend tests: **76 passed**, with one dependency deprecation warning.
 - Actual deployed model through HTTP uploads: the three example pairs above returned the expected classes and statuses.
 - Completed round saved and reloaded: passed.
-- Technician login, queue and simulated recorded check: passed.
+- Operator login and optional verified check: passed.
 - Evaluation, fish CSV, rounds CSV, board PDF and backup downloads: passed.
 - Fresh isolated seeded overview: Pond 1 **Normal / Ready**, approximately **351.43 g** average; Pond 2 **Refer to technician / Approaching**, approximately **317.44 g** average.
 - Checks used `backend/data/presentation-check`, separate from the normal demo database. Results: `docs/presentation-verification.json`.

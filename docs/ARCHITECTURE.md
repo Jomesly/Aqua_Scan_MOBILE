@@ -3,12 +3,12 @@
 ```
  Sampling station                 Server (laptop / BFAR PC)                                   Browser
 ┌──────────────────────┐        ┌─────────────────────────────────────────────────────────┐  ┌──────────────────────┐
-│ phone on a stand      │ photo  │ api.py ─ auth.py (session cookie, 3 roles)              │  │ React SPA            │
-│ board + 4 ArUco marks │───────►│   │                                                     │  │ caretaker: dashboard,│
-│ facility scale, ruler │ W, L   │ services.py                                             │◄►│  sampling, results   │
-└──────────────────────┘        │   ├─ vision/pipeline.py  (per photo)                     │  │ technician: review,  │
-                                 │   │    quality → board (markers, homography, cm/px)     │  │  evaluation          │
-                                 │   │    → outline (length, area) → crop → screening      │  │ admin: maintenance   │
+│ phone on a stand      │ photo  │ api.py ─ auth.py (session cookie, single operator)      │  │ React SPA            │
+│ board + 4 ArUco marks │───────►│   │                                                     │  │ Home, Scan, Ponds,   │
+│ facility scale, ruler │ W, L   │ services.py                                             │◄►│ Settings, Results &  │
+└──────────────────────┘        │   ├─ vision/pipeline.py  (per photo)                     │  │ accuracy             │
+                                 │   │    quality → board (markers, homography, cm/px)     │  │                      │
+                                 │   │    → outline (length, area) → crop → screening      │  │                      │
                                  │   │    → annotated photo; merge_sides (both photos)     │  └──────────────────────┘
                                  │   ├─ rules/  pure, unit-tested                          │
                                  │   │    weight (OLS, backward elimination, grouped CV)   │
@@ -21,7 +21,7 @@
 
 ## Per-photo pipeline (paper Figures 4, 9 and 10)
 
-1. **Quality** (`vision/quality.py`): sharpness (Laplacian variance ≥ 60), exposure (mean 50–215) and glare (≤ 8 % blown-out pixels). A failure is returned at once with the reason, so the caretaker can retake the photo while the fish is still on the board. Every failure counts toward the retake rate.
+1. **Quality** (`vision/quality.py`): sharpness (Laplacian variance ≥ 60), exposure (mean 50–215) and glare (≤ 8 % blown-out pixels). A failure is returned at once with the reason, so the operator can retake the photo while the fish is still on the board. Every failure counts toward the retake rate.
 2. **Board** (`vision/board.py`): finds the ArUco `DICT_4X4_50` markers with ids 0–3 (TL, TR, BR, BL). Each marker's inner corner maps to the known inner rectangle, and the homography produces a flat view at 20 px/cm. A missing marker is a failure, with the missing corner named. Skipped in *no-board* rounds (public or test photos).
 3. **Outline** (`vision/outline.py`): YOLO-seg if `TILAPIERS_SEG_WEIGHTS` is set. Otherwise it uses classical segmentation: Lab color distance from the board, Otsu threshold, then morphology. Length is the longest line across the convex hull, and area is the contour area. A fish touching the edge (tail cut off) fails.
 4. **Screening** (`vision/screening.py`): Ultralytics detect weights trained with the labels Healthy, Aeromonas and TiLV, run on the fish crop. The labels are translated right after the model into visible defects (Healthy, Skin erosion, Red sores); nothing downstream names a disease. Detections below `det_conf` are discarded. An unavailable model means "not screened", never a made-up class.
@@ -40,4 +40,4 @@ Completing a round stores an **assessment snapshot**, so later changes to the cu
 
 ## Data
 
-`users`, `ponds`, `rounds` (draft/completed, snapshot, technician assessments), `fish` (scale W, ruler L, class, conf, L, A, est W, K, status, technician signs), `photos` (side, current flag for retakes, pipeline result), `weight_models` (fit results, active flag), `settings` (cutoffs, confirmed flag), `threshold_history`, `content` (FAQs, About Us). Demo rows carry `source='demo'`.
+`users` (single `operator` account), `ponds`, `rounds` (draft/completed, snapshot, optional pond checks), `fish` (scale W, ruler L, class, conf, L, A, est W, K, status, optional verified signs), `photos` (side, current flag for retakes, pipeline result), `weight_models` (fit results, active flag), `settings` (cutoffs, confirmed flag, session epoch), `threshold_history`, `content` (FAQs, About Us). Demo rows carry `source='demo'`.

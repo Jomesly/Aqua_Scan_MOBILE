@@ -33,7 +33,7 @@ $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
 Write-Host ''
 Write-Host 'Tilapiers demo:  http://127.0.0.1:8000'
 if ($ip) { Write-Host "From a phone on the same Wi-Fi:  http://${ip}:8000" }
-Write-Host 'Accounts: caretaker / caretaker123, technician / technician123, admin / admin123'
+Write-Host 'Account: operator / operator123'
 Write-Host '(Ctrl+C to stop)'
 Push-Location "$root\backend"
 & $py -m uvicorn tilapiers.main:app --host 0.0.0.0 --port 8000

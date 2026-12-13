@@ -1,16 +1,19 @@
 """SQLite storage. One connection shared across threads behind a lock (WAL mode)."""
 
 import json
+import re
 import sqlite3
 import threading
 import time
+
+USERS_ROLE_CHECK_RE = re.compile(r"CHECK\s*\(\s*role\s+IN", re.IGNORECASE)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
     full_name TEXT,
-    role TEXT NOT NULL CHECK (role IN ('caretaker', 'technician', 'admin')),
+    role TEXT NOT NULL DEFAULT 'operator',
     pw_hash TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1,
     created_at REAL NOT NULL
@@ -111,8 +114,48 @@ class Database:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
+        self._drop_role_check()
         self._rename_disease_labels()
         self.conn.commit()
+
+    def _drop_role_check(self):
+        """Rebuild legacy users table to drop the CHECK (role IN ...) constraint. Idempotent."""
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'"
+            ).fetchone()
+            if not row or not USERS_ROLE_CHECK_RE.search(row["sql"] or ""):
+                return
+            self.conn.commit()
+            old_level = self.conn.isolation_level
+            self.conn.isolation_level = None
+            try:
+                self.conn.execute("BEGIN")
+                self.conn.execute(
+                    """
+                    CREATE TABLE users_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        username TEXT NOT NULL UNIQUE,
+                        full_name TEXT,
+                        role TEXT NOT NULL DEFAULT 'operator',
+                        pw_hash TEXT NOT NULL,
+                        active INTEGER NOT NULL DEFAULT 1,
+                        created_at REAL NOT NULL
+                    )
+                    """
+                )
+                self.conn.execute(
+                    "INSERT INTO users_new (id, username, full_name, role, pw_hash, active, created_at) "
+                    "SELECT id, username, full_name, 'operator', pw_hash, active, created_at FROM users"
+                )
+                self.conn.execute("DROP TABLE users")
+                self.conn.execute("ALTER TABLE users_new RENAME TO users")
+                self.conn.execute("COMMIT")
+            except Exception:
+                self.conn.execute("ROLLBACK")
+                raise
+            finally:
+                self.conn.isolation_level = old_level
 
     def _rename_disease_labels(self):
         """Older records named diseases (TiLV, Aeromonas); the app now flags visible defects. Idempotent."""

@@ -1,23 +1,21 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  Archive, Database, Download, FileText, Plus, Printer, RotateCcw, Save, Scale, ScanLine, SlidersHorizontal,
-  Upload, Users, Waves,
+  ChevronRight, Database, Download, FileText, FlaskConical, Printer, RotateCcw, Save, Scale, ScanLine,
+  SlidersHorizontal, Upload,
 } from 'lucide-react';
 import { Button, Card, Field, LoadError, Loading, Notice, useToast } from '../components/ui';
 import { ApiImage, ApiLink } from '../components/ApiMedia';
-import { DemoTag, ProvisionalTag } from '../components/Status';
+import { ProvisionalTag } from '../components/Status';
 import { api, useResource } from '../lib/api';
-import { ROLE_LABEL, useAuth } from '../lib/auth';
-import { fmtDate, fmtDateTime, fmtNum } from '../lib/format';
+import { fmtDateTime, fmtNum } from '../lib/format';
 
 const TABS = [
-  { key: 'ponds', label: 'Ponds', icon: Waves },
-  { key: 'users', label: 'Users', icon: Users },
   { key: 'cutoffs', label: 'Cutoffs', icon: SlidersHorizontal },
   { key: 'weight', label: 'Weight model', icon: Scale },
   { key: 'board', label: 'Board', icon: ScanLine },
   { key: 'backup', label: 'Backup', icon: Database },
-  { key: 'content', label: 'FAQs & About', icon: FileText },
+  { key: 'content', label: 'Pages', icon: FileText },
 ];
 
 function useAction() {
@@ -34,146 +32,6 @@ function useAction() {
     } catch (e) { setError(e.message); return undefined; } finally { setBusy(null); }
   };
   return { busy, error, run, setError };
-}
-
-// ---------------------------------------------------------------- ponds
-const EMPTY_POND = { name: '', location: '', setup: 'Earthen pond', stocked_at: '', stocked_count: '' };
-
-function PondForm({ initial, onSave, onCancel, busy }) {
-  const [p, setP] = useState(initial);
-  const set = (k) => (e) => setP({ ...p, [k]: e.target.value });
-  return (
-    <form className="stack" onSubmit={(e) => { e.preventDefault(); onSave(p); }}>
-      <div className="form-grid two">
-        <Field label="Pond name" htmlFor="pn"><input id="pn" className="input" value={p.name} onChange={set('name')} required /></Field>
-        <Field label="Location / site" htmlFor="pl"><input id="pl" className="input" value={p.location || ''} onChange={set('location')} /></Field>
-        <Field label="Culture setup" htmlFor="ps"><input id="ps" className="input" value={p.setup || ''} onChange={set('setup')} /></Field>
-        <Field label="Stocking date" htmlFor="pd"><input id="pd" type="date" className="input" value={p.stocked_at || ''} onChange={set('stocked_at')} /></Field>
-        <Field label="Stocked number of fish" htmlFor="pc"><input id="pc" type="number" min="0" className="input" value={p.stocked_count ?? ''} onChange={set('stocked_count')} /></Field>
-      </div>
-      <div className="row">
-        <Button type="submit" className="primary" icon={Save} busy={busy}>Save pond</Button>
-        {onCancel && <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button>}
-      </div>
-    </form>
-  );
-}
-
-function Ponds() {
-  const { data, error, loading, reload } = useResource('/api/ponds?include_archived=true');
-  const [editing, setEditing] = useState(null);
-  const act = useAction();
-  if (loading && !data) return <Loading />;
-  if (error) return <LoadError error={error} onRetry={reload} />;
-  const clean = (p) => ({ ...p, stocked_count: p.stocked_count === '' ? null : Number(p.stocked_count), stocked_at: p.stocked_at || null });
-  const save = async (p) => {
-    const body = clean({ name: p.name, location: p.location, setup: p.setup, stocked_at: p.stocked_at, stocked_count: p.stocked_count });
-    const ok = await act.run('save', () => (p.id ? api.patch(`/api/ponds/${p.id}`, body) : api.post('/api/ponds', body)), 'Pond saved');
-    if (ok) { setEditing(null); reload(); }
-  };
-  const archive = async (p) => {
-    await act.run(p.id, () => api.patch(`/api/ponds/${p.id}`, { archived: !p.archived }), p.archived ? 'Pond restored' : 'Pond archived');
-    reload();
-  };
-  return (
-    <div className="stack">
-      {act.error && <Notice kind="error">{act.error}</Notice>}
-      {editing ? (
-        <Card title={editing.id ? `Edit ${editing.name}` : 'Add pond'}>
-          <PondForm initial={editing} onSave={save} onCancel={() => setEditing(null)} busy={act.busy === 'save'} />
-        </Card>
-      ) : <div><Button className="primary" icon={Plus} onClick={() => setEditing(EMPTY_POND)}>Add pond</Button></div>}
-      <Card flush>
-        <div className="table-wrap">
-          <table className="data">
-            <thead><tr><th>Pond</th><th>Setup</th><th>Stocked</th><th className="num">Fish</th><th /></tr></thead>
-            <tbody>
-              {data.map((p) => (
-                <tr key={p.id} className={p.archived ? 'muted' : ''}>
-                  <td><strong>{p.name}</strong>{p.source === 'demo' && <DemoTag />}{p.archived && <span className="tag">Archived</span>}</td>
-                  <td>{p.setup || '—'}</td><td>{fmtDate(p.stocked_at)}</td>
-                  <td className="num">{p.stocked_count?.toLocaleString() ?? '—'}</td>
-                  <td className="row gap-s">
-                    <button type="button" className="btn sm" onClick={() => setEditing(p)}>Edit</button>
-                    <button type="button" className="btn sm ghost" onClick={() => archive(p)}>
-                      <Archive size={14} aria-hidden="true" />{p.archived ? 'Restore' : 'Archive'}</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- users
-function UsersTab() {
-  const { user: me } = useAuth();
-  const { data, error, loading, reload } = useResource('/api/users');
-  const [form, setForm] = useState({ username: '', full_name: '', role: 'caretaker', password: '' });
-  const act = useAction();
-  if (loading && !data) return <Loading />;
-  if (error) return <LoadError error={error} onRetry={reload} />;
-  const create = async (e) => {
-    e.preventDefault();
-    const ok = await act.run('create', () => api.post('/api/users', form), 'User added');
-    if (ok) { setForm({ username: '', full_name: '', role: 'caretaker', password: '' }); reload(); }
-  };
-  const patch = async (u, body, msg) => { await act.run(u.id, () => api.patch(`/api/users/${u.id}`, body), msg); reload(); };
-  const resetPw = (u) => {
-    const pw = window.prompt(`New password for ${u.username} (at least 6 characters):`);
-    if (pw) patch(u, { password: pw }, 'Password reset');
-  };
-  return (
-    <div className="stack">
-      {act.error && <Notice kind="error">{act.error}</Notice>}
-      <Card title="Add user">
-        <form className="form-grid two" onSubmit={create}>
-          <Field label="Username" htmlFor="un"><input id="un" className="input" value={form.username} autoCapitalize="none" onChange={(e) => setForm({ ...form, username: e.target.value })} required /></Field>
-          <Field label="Full name" htmlFor="fn"><input id="fn" className="input" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></Field>
-          <Field label="Role" htmlFor="ro">
-            <select id="ro" className="select" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-              {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </Field>
-          <Field label="Temporary password" htmlFor="pw" help="At least 6 characters. Ask the user to change it.">
-            <input id="pw" className="input" type="text" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
-          </Field>
-          <div><Button type="submit" className="primary" icon={Plus} busy={act.busy === 'create'}>Add user</Button></div>
-        </form>
-      </Card>
-      <Card flush>
-        <div className="table-wrap">
-          <table className="data">
-            <thead><tr><th>User</th><th>Role</th><th>Status</th><th /></tr></thead>
-            <tbody>
-              {data.map((u) => (
-                <tr key={u.id}>
-                  <td><strong>{u.username}</strong><div className="subtle">{u.full_name}</div></td>
-                  <td>
-                    <select className="select sm" aria-label={`Role of ${u.username}`} value={u.role}
-                      onChange={(e) => patch(u, { role: e.target.value }, 'Role changed')}>
-                      {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                    </select>
-                  </td>
-                  <td>{u.active ? 'Active' : <span className="tag">Deactivated</span>}</td>
-                  <td className="row gap-s">
-                    <button type="button" className="btn sm" onClick={() => resetPw(u)}>Reset password</button>
-                    {u.id !== me.id && (
-                      <button type="button" className="btn sm ghost" onClick={() => patch(u, { active: !u.active }, u.active ? 'User deactivated' : 'User activated')}>
-                        {u.active ? 'Deactivate' : 'Activate'}</button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-    </div>
-  );
 }
 
 // ---------------------------------------------------------------- cutoffs
@@ -341,7 +199,7 @@ function Backup() {
   return (
     <div className="grid-2">
       <Card title="Back up" icon={Download}>
-        <p>Downloads one .zip with the database (ponds, rounds, fish, users, cutoffs, models) and all photos.</p>
+        <p>Downloads one .zip with the database (ponds, rounds, fish, cutoffs, models) and all photos.</p>
         <ApiLink className="btn primary" href="/api/backup" download="tilapiers-backup.zip" style={{ marginTop: 12 }}><Download size={18} aria-hidden="true" />Download backup</ApiLink>
       </Card>
       <Card title="Restore" icon={Upload}>
@@ -380,20 +238,23 @@ function ContentEditor() {
   );
 }
 
-const PANELS = { ponds: Ponds, users: UsersTab, cutoffs: Cutoffs, weight: WeightModel, board: Board, backup: Backup, content: ContentEditor };
+const PANELS = { cutoffs: Cutoffs, weight: WeightModel, board: Board, backup: Backup, content: ContentEditor };
 
 export default function Maintenance() {
-  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') || 'ponds');
-  const Panel = PANELS[tab] || Ponds;
+  const [tab, setTab] = useState(() => {
+    const initial = new URLSearchParams(window.location.search).get('tab');
+    return initial && PANELS[initial] ? initial : 'cutoffs';
+  });
+  const Panel = PANELS[tab] || Cutoffs;
   const select = (k) => { setTab(k); window.history.replaceState(null, '', `?tab=${k}`); };
   return (
     <div className="stack">
       <div className="page-head">
-        <span className="eyebrow">Administrator</span>
-        <h1>Maintenance</h1>
-        <p>Ponds and stocking, user accounts, status cutoffs, the weight model, the sampling board, and backups.</p>
+        <span className="eyebrow">Settings</span>
+        <h1>Settings</h1>
+        <p>Status cutoffs, the weight model, the sampling board, backups, and help pages.</p>
       </div>
-      <div className="tabs scroll" role="tablist" aria-label="Maintenance sections">
+      <div className="tabs scroll" role="tablist" aria-label="Settings sections">
         {TABS.map(({ key, label, icon: Icon }) => (
           <button key={key} type="button" role="tab" aria-selected={tab === key} className="tab" onClick={() => select(key)}>
             <Icon size={16} aria-hidden="true" />{label}
@@ -401,6 +262,13 @@ export default function Maintenance() {
         ))}
       </div>
       <Panel />
+      <Card
+        flush
+        title="Results & accuracy"
+        icon={FlaskConical}
+        hint="Detector benchmarks, weight-model error, agreement with your recorded checks, and full CSV exports."
+        actions={<Link to="/evaluation" className="btn">Open results<ChevronRight size={16} aria-hidden="true" /></Link>}
+      />
     </div>
   );
 }

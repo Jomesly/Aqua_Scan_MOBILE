@@ -6,7 +6,7 @@ import { LineChart } from '../components/charts';
 import { useResource } from '../lib/api';
 import { fmtNum, fmtPct } from '../lib/format';
 
-function Confusion({ m, rowLabel = 'System', colLabel = 'Technician' }) {
+function Confusion({ m, rowLabel = 'System', colLabel = 'Your check' }) {
   if (!m?.n) return <p className="muted small">No paired assessments yet.</p>;
   return (
     <div className="table-wrap">
@@ -60,7 +60,7 @@ function ErrorStat({ label, e, unit }) {
 }
 
 function WeightModelTable({ fit }) {
-  if (!fit) return <p className="muted small">No fitted model yet. The administrator fits it in Maintenance once enough fish have scale weights.</p>;
+  if (!fit) return <p className="muted small">No fitted model yet. Fit it in Settings → Weight model once enough fish have scale weights.</p>;
   const rows = ['linear', 'poly'].map((k) => ({ key: k, ...fit[k] }));
   return (
     <div className="table-wrap">
@@ -95,9 +95,9 @@ export default function Evaluation() {
     <div className="stack">
       <div className="page-head row-between wrap">
         <div>
-          <span className="eyebrow">Evaluation</span>
+          <span className="eyebrow">Results &amp; accuracy</span>
           <h1>How well does Tilapiers agree with the references?</h1>
-          <p>Detector benchmarks, weight-model accuracy against the facility scale, and status agreement with the technician.</p>
+          <p>Detector benchmarks, weight-model accuracy against the facility scale, and status agreement with your recorded checks.</p>
         </div>
         <div className="page-actions">
           <ApiLink className="btn" href="/api/export/fish.csv" download="tilapiers-fish.csv"><Download size={18} aria-hidden="true" />Fish CSV</ApiLink>
@@ -126,7 +126,7 @@ export default function Evaluation() {
         </div>
         <Notice kind="info">Deployed screening model: <strong>{b.deployed?.name}</strong>
           {b.deployed?.available ? ` (${b.deployed.classes.join(', ')})` : `, unavailable: ${b.deployed?.error}`}.
-          Red sores is the weakest flag (AP50 0.30, trained as Aeromonas). More red-sore photos checked by the technician are the first improvement.</Notice>
+          Red sores is the weakest flag (AP50 0.30, trained as Aeromonas). More checked red-sore photos are the first improvement.</Notice>
       </Card>
 
       {b.curve && (
@@ -145,17 +145,17 @@ export default function Evaluation() {
         </Card>
       )}
 
-      <Card title="Screening vs technician" icon={Stethoscope} hint={`${data.screening.n_reviewed} fish checked by the technician. Only checked fish count. Fish checked from the review queue were flagged by the system, so also check a sample of Normal fish on each round's page to measure missed defects.`}>
+      <Card title="Screening vs your checks" icon={Stethoscope} hint={`${data.screening.n_reviewed} fish checked. Only checked fish count. Record optional checks for a sample of Normal fish as well as flagged fish on each round's page to measure missed defects.`}>
         <div className="stats three">
           <Stat label="Accuracy (3 classes)" value={fmtPct(data.screening.accuracy, 1)} />
-          <Stat label="Recall of Refer (fish)" value={fmtPct(data.screening.fish_refer_recall, 1)} title="Share of fish the technician saw a defect on that the system referred" />
+          <Stat label="Recall of Refer (fish)" value={fmtPct(data.screening.fish_refer_recall, 1)} title="Share of fish where your check recorded a defect that the system referred" />
           <Stat label="Other / not screened" value={data.screening.other_or_unscreened} />
         </div>
         <Confusion m={data.screening} rowLabel="Screening" />
       </Card>
 
       <div className="grid-2">
-        <Card title="Health status agreement" icon={Target} hint="Pond Health status vs the technician's independent assessment">
+        <Card title="Health status agreement" icon={Target} hint="Pond Health status vs your independent pond check">
           <div className="stats three">
             <Stat label="Exact agreement" value={fmtPct(data.health.accuracy, 1)} />
             <Stat label="Weighted κ" value={fmtNum(data.health.kappa_w, 3)} />
