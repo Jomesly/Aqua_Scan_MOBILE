@@ -1,4 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  clearSessionToken,
+  getApiBaseUrl,
+  getSessionToken,
+  normalizeServerUrl,
+  resolveApiUrl,
+  setSessionToken,
+} from './serverConfig.js';
 
 export class ApiError extends Error {
   constructor(message, status) {
@@ -7,8 +15,35 @@ export class ApiError extends Error {
   }
 }
 
+function unreachableMessage(baseUrl) {
+  if (baseUrl) {
+    return `Cannot reach server at ${baseUrl}. Check Wi-Fi, the server IP/port, and that the backend is running.`;
+  }
+  return 'Cannot reach the Tilapiers server. Check that the backend is running.';
+}
+
+function buildAuthInit(baseUrl, headers = {}) {
+  const nextHeaders = { ...headers };
+  if (baseUrl) {
+    const token = getSessionToken();
+    if (token) nextHeaders.Authorization = `Bearer ${token}`;
+    return { headers: nextHeaders, credentials: 'omit' };
+  }
+  return { headers: nextHeaders, credentials: 'same-origin' };
+}
+
 async function request(method, path, body, isForm = false) {
-  const init = { method, cache: 'no-store', headers: {} };
+  const baseUrl = getApiBaseUrl();
+  const url = resolveApiUrl(path, baseUrl);
+  const authInit = buildAuthInit(baseUrl);
+  const init = { method, cache: 'no-store', ...authInit };
+
+  if (path === '/api/auth/logout') {
+    // Clear stored token before the network call so offline logout cannot leave
+    // an active session behind on a shared device.
+    clearSessionToken();
+  }
+
   if (body !== undefined) {
     if (isForm) init.body = body;
     else {
@@ -16,12 +51,19 @@ async function request(method, path, body, isForm = false) {
       init.body = JSON.stringify(body);
     }
   }
+
   let res;
   try {
-    res = await fetch(path, init);
+    res = await fetch(url, init);
   } catch {
-    throw new ApiError('Cannot reach the Tilapiers server. Check that the backend is running.', 0);
+    throw new ApiError(unreachableMessage(baseUrl), 0);
   }
+
+  if (res.ok && path === '/api/auth/login' && baseUrl) {
+    const token = res.headers.get('X-Session-Token');
+    if (token) setSessionToken(token);
+  }
+
   if (res.status === 204) return null;
   let data = null;
   try {
@@ -29,10 +71,13 @@ async function request(method, path, body, isForm = false) {
   } catch {
     /* non-JSON */
   }
-  if (res.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/me') {
-    const here = window.location.pathname + window.location.search;
-    if (!window.location.pathname.startsWith('/login')) {
-      window.location.assign(`/login?next=${encodeURIComponent(here)}`);
+  if (res.status === 401) {
+    if (baseUrl) clearSessionToken();
+    if (path !== '/api/auth/login' && path !== '/api/auth/me') {
+      const here = window.location.pathname + window.location.search;
+      if (!window.location.pathname.startsWith('/login')) {
+        window.location.assign(`/login?next=${encodeURIComponent(here)}`);
+      }
     }
   }
   if (!res.ok) {
@@ -41,6 +86,68 @@ async function request(method, path, body, isForm = false) {
     throw new ApiError(detail || `Request failed (${res.status})`, res.status);
   }
   return data;
+}
+
+/**
+ * Fetch an authenticated binary resource (photo, chart, PDF, CSV, backup) as a Blob.
+ */
+export async function fetchApiBlob(path, { signal } = {}) {
+  const baseUrl = getApiBaseUrl();
+  const url = resolveApiUrl(path, baseUrl);
+  const authInit = buildAuthInit(baseUrl);
+  let res;
+  try {
+    res = await fetch(url, { method: 'GET', cache: 'no-store', signal, ...authInit });
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw new ApiError(unreachableMessage(baseUrl), 0);
+  }
+  if (res.status === 401 && baseUrl) {
+    clearSessionToken();
+  }
+  if (!res.ok) {
+    throw new ApiError(`Request failed (${res.status})`, res.status);
+  }
+  return res.blob();
+}
+
+/**
+ * Probe a candidate server URL's `/api/system` endpoint with a short timeout
+ * so the Login screen can verify connectivity immediately.
+ */
+export async function probeServerConnection(candidateUrl, { timeoutMs = 5000 } = {}) {
+  const checked = normalizeServerUrl(candidateUrl);
+  if (!checked.ok) {
+    throw new ApiError(checked.error, 0);
+  }
+  const baseUrl = checked.value;
+  const url = resolveApiUrl('/api/system', baseUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      credentials: baseUrl ? 'omit' : 'same-origin',
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new ApiError(`Server responded with HTTP ${res.status}.`, res.status);
+    }
+    const data = await res.json().catch(() => null);
+    if (!data || typeof data !== 'object' || !('screener' in data)) {
+      throw new ApiError('Server responded, but does not look like a Tilapiers API.', 0);
+    }
+    return data;
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (err?.name === 'AbortError') {
+      throw new ApiError(`Timed out connecting to ${baseUrl || 'the server'} (${Math.round(timeoutMs / 1000)}s).`, 0);
+    }
+    throw new ApiError(unreachableMessage(baseUrl), 0);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export const api = {

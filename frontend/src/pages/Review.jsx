@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, ClipboardList, ImageOff, Stethoscope } from 'lucide-react';
 import { Button, Card, Empty, LoadError, Loading, Notice, useToast } from '../components/ui';
+import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { ClassBadge, DemoTag, HealthBadge, ReadinessBadge } from '../components/Status';
 import { api, useResource } from '../lib/api';
 import { fmtDate, fmtNum, SIGNS_LABEL } from '../lib/format';
@@ -26,9 +27,9 @@ function FishReview({ fish, onDone }) {
       <div className="review-grid">
         <div className="review-photos">
           {fish.photos.length ? fish.photos.map((p) => (
-            <a key={p.id} href={p.annotated_url || p.url} target="_blank" rel="noreferrer">
-              <img src={p.annotated_url || p.url} alt={`Fish ${fish.code}, side ${p.side}`} loading="lazy" />
-            </a>
+            <ApiLink key={p.id} href={p.annotated_url || p.url} target="_blank" rel="noreferrer">
+              <ApiImage src={p.annotated_url || p.url} alt={`Fish ${fish.code}, side ${p.side}`} loading="lazy" />
+            </ApiLink>
           )) : <div className="thumb-ph lg"><ImageOff size={24} aria-hidden="true" /><span className="xs">No photo (demo data)</span></div>}
         </div>
         <div className="stack">

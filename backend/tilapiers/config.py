@@ -8,6 +8,13 @@ from pathlib import Path
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 REPO_DIR = BACKEND_DIR.parent
 MODELS_DIR = BACKEND_DIR / "models"
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost",
+    "https://localhost",
+    "capacitor://localhost",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
 
 
 def _bool(name, default=False):
@@ -15,6 +22,13 @@ def _bool(name, default=False):
     if value is None:
         return default
     return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _cors_origins(value):
+    if not value:
+        return DEFAULT_CORS_ORIGINS
+    extra = [item.strip().rstrip("/") for item in value.split(",") if item.strip() and item.strip() != "*"]
+    return tuple(dict.fromkeys((*DEFAULT_CORS_ORIGINS, *extra)))
 
 
 def _load_dotenv(path):
@@ -46,6 +60,7 @@ class Settings:
     seg_weights: Path | None
     secret_key: str
     benchmarks_dir: Path = MODELS_DIR / "benchmarks"
+    cors_origins: tuple[str, ...] = DEFAULT_CORS_ORIGINS
 
     @classmethod
     def from_env(cls, **overrides):
@@ -61,6 +76,7 @@ class Settings:
             seg_weights=_path(os.environ.get("TILAPIERS_SEG_WEIGHTS")),
             # A random key means sessions end when the server restarts; set one in .env to keep them.
             secret_key=os.environ.get("TILAPIERS_SECRET_KEY") or secrets.token_hex(32),
+            cors_origins=_cors_origins(os.environ.get("TILAPIERS_CORS_ORIGINS")),
         )
         if "data_dir" in overrides:
             values["db_path"] = Path(overrides["data_dir"]) / "tilapiers.db"

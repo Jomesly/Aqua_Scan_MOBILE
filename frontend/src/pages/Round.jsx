@@ -4,6 +4,7 @@ import {
   Camera, CheckCheck, ChevronLeft, ImageOff, Loader2, Plus, RotateCcw, Ruler, Scale, Trash2, TriangleAlert,
 } from 'lucide-react';
 import { Button, Card, LoadError, Loading, Notice, useToast } from '../components/ui';
+import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { ClassBadge, DemoTag, HealthBadge } from '../components/Status';
 import { RoundAssessment } from '../components/Assessment';
 import { api, useResource } from '../lib/api';
@@ -34,7 +35,7 @@ function PhotoSlot({ fish, side, onDone, disabled }) {
       <label htmlFor={id} className="photo-drop">
         <input id={id} type="file" accept="image/*" capture="environment" onChange={upload} disabled={busy || disabled} />
         {photo ? (
-          <img src={photo.annotated_url || photo.url} alt={`Fish ${fish.code} side ${side}`} loading="lazy" />
+          <ApiImage src={photo.annotated_url || photo.url} alt={`Fish ${fish.code} side ${side}`} loading="lazy" />
         ) : (
           <span className="ph-inner"><Camera size={26} aria-hidden="true" /><span>Side {side}</span><small>Tap to take photo</small></span>
         )}
@@ -257,9 +258,9 @@ function Results({ round, reload, user }) {
                   <td>
                     <div className="row gap-s">
                       {f.photos.length ? f.photos.map((p) => (
-                        <a key={p.id} href={p.annotated_url || p.url} target="_blank" rel="noreferrer" aria-label={`Open side ${p.side} photo`}>
-                          <img className="thumb" src={p.annotated_url || p.url} alt="" loading="lazy" />
-                        </a>
+                        <ApiLink key={p.id} href={p.annotated_url || p.url} target="_blank" rel="noreferrer" aria-label={`Open side ${p.side} photo`}>
+                          <ApiImage className="thumb" src={p.annotated_url || p.url} alt="" loading="lazy" />
+                        </ApiLink>
                       )) : <span className="thumb-ph" title="No photos (demo data)"><ImageOff size={16} aria-hidden="true" /></span>}
                     </div>
                     {f.photos.length > 0 && <span className="xs subtle">{f.sides} of 2 photos</span>}

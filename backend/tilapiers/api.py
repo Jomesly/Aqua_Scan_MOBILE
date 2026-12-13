@@ -22,8 +22,18 @@ def svc(request: Request):
     return request.app.state.services
 
 
+def _session_token(request: Request):
+    cookie_token = request.cookies.get(auth.COOKIE)
+    if cookie_token:
+        return cookie_token
+    parts = request.headers.get("authorization", "").strip().split()
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        return parts[1]
+    return None
+
+
 def current_user(request: Request):
-    uid = request.app.state.sessions.read(request.cookies.get(auth.COOKIE))
+    uid = request.app.state.sessions.read(_session_token(request))
     if not uid:
         raise HTTPException(401, "Please log in.")
     try:
@@ -64,8 +74,13 @@ def login(body: LoginIn, request: Request, response: Response):
     if not user:
         time.sleep(0.4)  # slow down guessing
         raise HTTPException(401, "Wrong username or password.")
-    response.set_cookie(auth.COOKIE, request.app.state.sessions.issue(user["id"]), max_age=auth.MAX_AGE_S,
+    token = request.app.state.sessions.issue(user["id"])
+    response.set_cookie(auth.COOKIE, token, max_age=auth.MAX_AGE_S,
                         httponly=True, samesite="lax")
+    origin = request.headers.get("origin", "").rstrip("/")
+    if origin and origin in request.app.state.settings.cors_origins:
+        response.headers["X-Session-Token"] = token
+    response.headers["Cache-Control"] = "no-store"
     return user
 
 

@@ -9,6 +9,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -42,6 +43,16 @@ def create_app(settings=None, screener=None):
         db.close()
 
     app = FastAPI(title="Tilapiers", version="3.0.0", lifespan=lifespan)
+    # Explicit Capacitor/local dev origins only; cross-origin mobile clients authenticate
+    # with signed Bearer tokens rather than cross-site cookies, so allow_credentials stays False.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_origins),
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+        expose_headers=["X-Session-Token"],
+    )
     app.include_router(router)
 
     dist = settings.frontend_dist

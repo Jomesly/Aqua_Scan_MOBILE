@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Camera, CloudSun, Images, Printer, ScanLine, Sun, Trees } from 'lucide-react';
 import { Button, Card, Empty, Field, LoadError, Loading, Notice, Segmented } from '../components/ui';
+import { ApiLink } from '../components/ApiMedia';
 import { DemoTag } from '../components/Status';
 import { api, useResource } from '../lib/api';
 import { fmtDate, todayIso } from '../lib/format';
@@ -94,7 +95,7 @@ export default function NewRound() {
         {form.board_mode === 'board' ? (
           <p className="subtle" style={{ marginTop: 8 }}>
             All four corner markers must be visible. They give every photo its scale, so length and weight can be measured.{' '}
-            <a href="/api/board.pdf" target="_blank" rel="noreferrer"><Printer size={14} aria-hidden="true" style={{ verticalAlign: '-2px' }} /> Print the board</a>
+            <ApiLink href="/api/board.pdf" download="tilapiers-sampling-board.pdf" target="_blank" rel="noreferrer"><Printer size={14} aria-hidden="true" style={{ verticalAlign: '-2px' }} /> Print the board</ApiLink>
           </p>
         ) : (
           <Notice kind="warn">Without the board there is no scale. Fish are <strong>screened only</strong>; length, weight and K show

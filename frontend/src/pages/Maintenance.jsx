@@ -4,6 +4,7 @@ import {
   Upload, Users, Waves,
 } from 'lucide-react';
 import { Button, Card, Field, LoadError, Loading, Notice, useToast } from '../components/ui';
+import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { DemoTag, ProvisionalTag } from '../components/Status';
 import { api, useResource } from '../lib/api';
 import { ROLE_LABEL, useAuth } from '../lib/auth';
@@ -318,11 +319,11 @@ function Board() {
           <li>Keep all four markers uncovered and dry. Place the whole fish inside the rectangle.</li>
         </ol>
         <div className="row wrap" style={{ marginTop: 12 }}>
-          <a className="btn primary" href="/api/board.pdf"><Printer size={18} aria-hidden="true" />Download PDF</a>
-          <a className="btn" href="/api/board.png" target="_blank" rel="noreferrer"><Download size={18} aria-hidden="true" />PNG preview</a>
+          <ApiLink className="btn primary" href="/api/board.pdf" download="tilapiers-sampling-board.pdf"><Printer size={18} aria-hidden="true" />Download PDF</ApiLink>
+          <ApiLink className="btn" href="/api/board.png" target="_blank" rel="noreferrer"><Download size={18} aria-hidden="true" />PNG preview</ApiLink>
         </div>
       </Card>
-      <img className="board-preview" src="/api/board.png" alt="Sampling board with four corner markers" />
+      <ApiImage className="board-preview" src="/api/board.png" alt="Sampling board with four corner markers" />
     </div>
   );
 }
@@ -341,7 +342,7 @@ function Backup() {
     <div className="grid-2">
       <Card title="Back up" icon={Download}>
         <p>Downloads one .zip with the database (ponds, rounds, fish, users, cutoffs, models) and all photos.</p>
-        <a className="btn primary" href="/api/backup" style={{ marginTop: 12 }}><Download size={18} aria-hidden="true" />Download backup</a>
+        <ApiLink className="btn primary" href="/api/backup" download="tilapiers-backup.zip" style={{ marginTop: 12 }}><Download size={18} aria-hidden="true" />Download backup</ApiLink>
       </Card>
       <Card title="Restore" icon={Upload}>
         <p>Replaces everything with the contents of a Tilapiers backup.</p>

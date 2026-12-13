@@ -7,6 +7,7 @@ import './styles.css';
 import Shell, { RoleGate } from './components/Shell';
 import { ToastProvider } from './components/ui';
 import { AuthProvider, can } from './lib/auth';
+import { initAndroidBackButton } from './lib/mobile';
 import Login from './pages/Login';
 import Landing from './pages/Landing';
 import Dashboard from './pages/Dashboard';
@@ -41,6 +42,8 @@ const router = createBrowserRouter([
     ],
   },
 ]);
+
+initAndroidBackButton(router);
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>

@@ -1,17 +1,35 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, LogIn, Scale, ShieldCheck, Sprout } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, LogIn, RotateCcw, Scale, Server, ShieldCheck, Sprout } from 'lucide-react';
 import { FishMark, ThemeToggle } from '../components/Shell';
 import { Button, Field, Notice } from '../components/ui';
+import { probeServerConnection } from '../lib/api';
 import { ROLE_LABEL, useAuth } from '../lib/auth';
+import { isNativePlatform } from '../lib/mobile';
+import {
+  clearStoredServerUrl,
+  getApiBaseUrl,
+  getEnvApiBaseUrl,
+  getStoredServerUrl,
+  normalizeServerUrl,
+  setStoredServerUrl,
+} from '../lib/serverConfig';
 
 export default function Login() {
-  const { user, system, login } = useAuth();
+  const { user, system, login, refresh } = useAuth();
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const [form, setForm] = useState({ username: '', password: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+
+  const [activeServer, setActiveServer] = useState(() => getApiBaseUrl());
+  const [hasOverride, setHasOverride] = useState(() => Boolean(getStoredServerUrl()));
+  const [serverOpen, setServerOpen] = useState(() => isNativePlatform() && !getApiBaseUrl());
+  const [serverInput, setServerInput] = useState(() => getApiBaseUrl());
+  const [serverBusy, setServerBusy] = useState(false);
+  const [serverStatus, setServerStatus] = useState(null);
+
   const next = params.get('next') || '/';
 
   if (user) return <Navigate to={next.startsWith('/login') ? '/' : next} replace />;
@@ -25,9 +43,61 @@ export default function Login() {
       navigate(next.startsWith('/login') ? '/' : next, { replace: true });
     } catch (err) {
       setError(err.message);
+      if (err?.status === 0) setServerOpen(true);
     } finally {
       setBusy(false);
     }
+  };
+
+  const applyServerUrl = async (e) => {
+    e.preventDefault();
+    setServerStatus(null);
+    const checked = normalizeServerUrl(serverInput);
+    if (!checked.ok) {
+      setServerStatus({ kind: 'error', text: checked.error });
+      return;
+    }
+    const saved = setStoredServerUrl(checked.value);
+    if (!saved.ok) {
+      setServerStatus({ kind: 'error', text: saved.error });
+      return;
+    }
+    const effective = getApiBaseUrl();
+    setActiveServer(effective);
+    setHasOverride(Boolean(getStoredServerUrl()));
+    setServerInput(effective);
+    setError(null);
+    setServerBusy(true);
+    try {
+      await probeServerConnection(effective);
+      await refresh();
+      setServerStatus({
+        kind: 'info',
+        text: effective ? `Connected to ${effective}` : 'Connected to default same-origin server.',
+      });
+    } catch (err) {
+      setServerStatus({ kind: 'error', text: err.message });
+    } finally {
+      setServerBusy(false);
+    }
+  };
+
+  const resetServerUrl = async () => {
+    const cleared = clearStoredServerUrl();
+    if (!cleared.ok) {
+      setServerStatus({ kind: 'error', text: cleared.error });
+      return;
+    }
+    const envDefault = getEnvApiBaseUrl();
+    setActiveServer(envDefault);
+    setHasOverride(false);
+    setServerInput(envDefault);
+    setError(null);
+    setServerStatus({
+      kind: 'info',
+      text: envDefault ? `Reset to build default (${envDefault}).` : 'Reset to same-origin default.',
+    });
+    await refresh();
   };
 
   return (
@@ -71,6 +141,55 @@ export default function Login() {
             {error && <Notice kind="error">{error}</Notice>}
             <Button type="submit" className="primary block" busy={busy} icon={LogIn}>Log in</Button>
           </form>
+
+          <div className="server-box">
+            <button
+              type="button"
+              className="server-toggle"
+              aria-expanded={serverOpen}
+              aria-controls="server-url-panel"
+              onClick={() => setServerOpen((v) => !v)}
+            >
+              <span className="server-toggle-label">
+                <Server size={15} aria-hidden="true" />
+                <span>Server URL</span>
+                <code className="server-pill">{activeServer || 'Same origin'}</code>
+              </span>
+              {serverOpen ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+            </button>
+            {serverOpen && (
+              <form id="server-url-panel" className="server-panel" onSubmit={applyServerUrl} noValidate>
+                <Field
+                  label="Backend server address"
+                  htmlFor="server-url"
+                  help="Example: http://192.168.1.50:8000 for local Wi-Fi demos. Leave blank for same-origin web."
+                >
+                  <input
+                    id="server-url"
+                    type="url"
+                    inputMode="url"
+                    className="input mono"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    placeholder="http://192.168.1.50:8000"
+                    value={serverInput}
+                    onChange={(e) => setServerInput(e.target.value)}
+                  />
+                </Field>
+                {serverStatus && <Notice kind={serverStatus.kind}>{serverStatus.text}</Notice>}
+                <div className="row wrap gap-s">
+                  <Button type="submit" className="sm" busy={serverBusy}>Save &amp; check</Button>
+                  {hasOverride && (
+                    <Button type="button" className="sm ghost" icon={RotateCcw} onClick={resetServerUrl}>
+                      Reset
+                    </Button>
+                  )}
+                </div>
+              </form>
+            )}
+          </div>
+
           {system?.demo_accounts?.length > 0 && (
             <div className="demo-accounts">
               <p className="subtle">Demo accounts. Tap one to fill in the form:</p>

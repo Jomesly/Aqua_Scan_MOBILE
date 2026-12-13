@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Download, FlaskConical, Scale, Stethoscope, Target } from 'lucide-react';
 import { Card, LoadError, Loading, Notice, Stat } from '../components/ui';
+import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { LineChart } from '../components/charts';
 import { useResource } from '../lib/api';
 import { fmtNum, fmtPct } from '../lib/format';
@@ -99,8 +100,8 @@ export default function Evaluation() {
           <p>Detector benchmarks, weight-model accuracy against the facility scale, and status agreement with the technician.</p>
         </div>
         <div className="page-actions">
-          <a className="btn" href="/api/export/fish.csv"><Download size={18} aria-hidden="true" />Fish CSV</a>
-          <a className="btn" href="/api/export/rounds.csv"><Download size={18} aria-hidden="true" />Rounds CSV</a>
+          <ApiLink className="btn" href="/api/export/fish.csv" download="tilapiers-fish.csv"><Download size={18} aria-hidden="true" />Fish CSV</ApiLink>
+          <ApiLink className="btn" href="/api/export/rounds.csv" download="tilapiers-rounds.csv"><Download size={18} aria-hidden="true" />Rounds CSV</ApiLink>
         </div>
       </div>
       <label className="toggle">
@@ -135,10 +136,10 @@ export default function Evaluation() {
               { key: 'map50', label: 'mAP50' }, { key: 'map50_95', label: 'mAP50-95' }]} />
           <div className="bench-images">
             {b.images.map((n) => (
-              <a key={n} href={`/api/benchmarks/${n}`} target="_blank" rel="noreferrer">
-                <img src={`/api/benchmarks/${n}`} alt={n.replace(/[_.]/g, ' ')} loading="lazy" />
+              <ApiLink key={n} href={`/api/benchmarks/${n}`} target="_blank" rel="noreferrer">
+                <ApiImage src={`/api/benchmarks/${n}`} alt={n.replace(/[_.]/g, ' ')} loading="lazy" />
                 <span className="xs">{n.replace(/\.(png|jpg)$/, '').replace(/_/g, ' ')}</span>
-              </a>
+              </ApiLink>
             ))}
           </div>
         </Card>
