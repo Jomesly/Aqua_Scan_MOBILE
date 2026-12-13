@@ -10,6 +10,7 @@
     "lint": "eslint src/lib src/offline src/components/ApiMedia.jsx src/pages/Login.jsx src/pages/Round.jsx src/main.jsx",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.js\"",
+    "e2e": "playwright test",
     "cap:sync": "cap sync android"
   },
   "dependencies": {
@@ -27,9 +28,11 @@
     "react-router-dom": "^6.28.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@capacitor/android": "^9.2.0",
     "@capacitor/cli": "^9.2.0",
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.0",
     "@vitejs/plugin-react": "^4.3.4",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",

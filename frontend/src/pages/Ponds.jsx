@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Archive, Plus, Save, Waves } from 'lucide-react';
-import { Button, Card, Empty, Field, LoadError, Loading, Notice, useToast } from '../components/ui';
+import { Archive, ArchiveRestore, Pencil, Plus, Save, Waves } from 'lucide-react';
+import { ActionMenu, Button, Card, Empty, Field, LoadError, Loading, Notice, ResponsiveList, useToast } from '../components/ui';
 import { DemoTag } from '../components/Status';
 import { api, useResource } from '../lib/api';
 import { fmtDate } from '../lib/format';
@@ -85,7 +85,7 @@ export default function Ponds() {
           <h1>Your ponds</h1>
           <p>Add ponds, update stocking details, or archive ponds you are no longer monitoring.</p>
         </div>
-        {!editing && (
+        {!editing && data.length > 0 && (
           <div className="page-actions">
             <Button className="primary" icon={Plus} onClick={() => setEditing(EMPTY_POND)}>Add pond</Button>
           </div>
@@ -104,37 +104,62 @@ export default function Ponds() {
         <Empty
           icon={Waves}
           title="No ponds yet"
-          action={!editing && <Button className="primary" icon={Plus} onClick={() => setEditing(EMPTY_POND)}>Add your first pond</Button>}
+          action={!editing && <Button className="primary" icon={Plus} onClick={() => setEditing(EMPTY_POND)}>Add pond</Button>}
         >
           Add a pond with its stocking details to start scanning fish.
         </Empty>
       ) : (
         <Card flush>
-          <div className="table-wrap">
-            <table className="data">
-              <thead><tr><th>Pond</th><th>Setup</th><th>Stocked</th><th className="num">Fish</th><th /></tr></thead>
-              <tbody>
-                {data.map((p) => (
-                  <tr key={p.id} className={p.archived ? 'muted' : ''}>
-                    <td>
-                      <Link to={`/ponds/${p.id}`}>{p.name}</Link>
-                      {p.source === 'demo' && <DemoTag />}
-                      {p.archived && <span className="tag">Archived</span>}
-                    </td>
-                    <td>{p.setup || '—'}</td>
-                    <td>{fmtDate(p.stocked_at)}</td>
-                    <td className="num">{p.stocked_count?.toLocaleString() ?? '—'}</td>
-                    <td className="row gap-s">
-                      <button type="button" className="btn sm" onClick={() => setEditing(p)}>Edit</button>
-                      <button type="button" className="btn sm ghost" disabled={busy === p.id} onClick={() => archive(p)}>
-                        <Archive size={14} aria-hidden="true" />{p.archived ? 'Restore' : 'Archive'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ResponsiveList
+            label="Ponds"
+            items={data}
+            getKey={(p) => p.id}
+            renderTable={() => (
+              <div className="table-wrap">
+                <table className="data">
+                  <thead><tr><th>Pond</th><th>Setup</th><th>Stocked</th><th className="num">Fish</th><th><span className="sr-only">Actions</span></th></tr></thead>
+                  <tbody>
+                    {data.map((p) => (
+                      <tr key={p.id} className={p.archived ? 'muted' : ''}>
+                        <td>
+                          <Link to={`/ponds/${p.id}`}>{p.name}</Link>
+                          {p.source === 'demo' && <DemoTag />}
+                          {p.archived && <span className="tag">Archived</span>}
+                        </td>
+                        <td>{p.setup || '—'}</td>
+                        <td>{fmtDate(p.stocked_at)}</td>
+                        <td className="num">{p.stocked_count?.toLocaleString() ?? '—'}</td>
+                        <td className="row gap-s">
+                          <button type="button" className="btn sm" onClick={() => setEditing(p)}>Edit</button>
+                          <button type="button" className="btn sm ghost" disabled={busy === p.id} onClick={() => archive(p)}>
+                            <Archive size={14} aria-hidden="true" />{p.archived ? 'Restore' : 'Archive'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            renderCard={(p) => (
+              <div className={`pond-row ${p.archived ? 'is-archived' : ''}`}>
+                <div className="pond-row-main">
+                  <Link to={`/ponds/${p.id}`} className="pond-row-link">{p.name}</Link>
+                  <span className="subtle">
+                    {[p.setup, p.stocked_at && `stocked ${fmtDate(p.stocked_at)}`,
+                      p.stocked_count != null && `${p.stocked_count.toLocaleString()} fish`].filter(Boolean).join(' · ') || 'No stocking details'}
+                  </span>
+                  {(p.source === 'demo' || p.archived) && (
+                    <span className="row gap-s">{p.source === 'demo' && <DemoTag />}{p.archived && <span className="tag">Archived</span>}</span>
+                  )}
+                </div>
+                <ActionMenu label={`More for ${p.name}`} items={[
+                  { label: 'Edit', icon: Pencil, onClick: () => setEditing(p) },
+                  { label: p.archived ? 'Restore' : 'Archive', icon: p.archived ? ArchiveRestore : Archive, disabled: busy === p.id, onClick: () => archive(p) },
+                ]} />
+              </div>
+            )}
+          />
         </Card>
       )}
     </div>

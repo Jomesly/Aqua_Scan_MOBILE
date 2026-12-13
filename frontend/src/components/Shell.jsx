@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   BookOpen, Camera, CircleHelp, ClipboardCheck, Info, LayoutDashboard, LogOut, Moon,
-  Plus, Settings, Sun, UserRound, Waves,
+  Settings, Sun, UserRound, Waves,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
-import { Loading } from './ui';
+import { ActionMenu, Loading } from './ui';
 
 /** Brand mark: a Nile tilapia (spiny back fin, barred tail) inside a gold ring that fills toward harvest size. */
 export function FishMark({ size = 34 }) {
@@ -29,12 +29,17 @@ export function FishMark({ size = 34 }) {
   );
 }
 
-export function ThemeToggle() {
+function useTheme() {
   const [theme, setTheme] = useState(() => document.documentElement.getAttribute('data-theme') || 'light');
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     try { localStorage.setItem('theme', theme); } catch { /* private mode */ }
   }, [theme]);
+  return [theme, setTheme];
+}
+
+export function ThemeToggle() {
+  const [theme, setTheme] = useTheme();
   const next = theme === 'dark' ? 'light' : 'dark';
   return (
     <button type="button" className="btn ghost icon" onClick={() => setTheme(next)} aria-label={`Switch to ${next} theme`}>
@@ -55,6 +60,41 @@ const PAGE_TITLES = [
   ['/evaluation', 'Results & accuracy'], ['/settings', 'Settings'], ['/faqs', 'FAQs'], ['/about', 'About Us'],
   ['/profile', 'Profile'],
 ];
+/** One account button: Profile, Theme and Log out, plus the demo-mode note. */
+function AccountMenu({ user, demo, logout }) {
+  const [theme, setTheme] = useTheme();
+  const next = theme === 'dark' ? 'light' : 'dark';
+  const header = (
+    <>
+      <div className="account-who"><strong>{user.full_name}</strong><small>{user.username}</small></div>
+      {demo && (
+        <p className="account-demo" role="note">
+          <Info size={16} aria-hidden="true" />
+          <span><strong>Demo mode.</strong> The seeded ponds and past rounds are example data, labeled “Demo data”.
+            Photos you upload are processed for real.</span>
+        </p>
+      )}
+    </>
+  );
+  return (
+    <ActionMenu
+      className="account-menu"
+      label={`Account: ${user.full_name}${demo ? ' (demo mode)' : ''}`}
+      triggerClassName="btn ghost icon account-btn"
+      triggerContent={<><UserRound size={20} aria-hidden="true" />{demo && <span className="account-dot" aria-hidden="true" />}</>}
+      header={header}
+      items={[
+        { label: 'Profile', icon: UserRound, render: (p) => <Link to="/profile" {...p} /> },
+        { label: theme === 'dark' ? 'Light theme' : 'Dark theme', icon: theme === 'dark' ? Sun : Moon, onClick: () => setTheme(next) },
+        { label: 'Log out', icon: LogOut, onClick: logout, danger: true },
+      ]}
+    />
+  );
+}
+
+// Results & accuracy is reached from Settings, so Settings stays highlighted there.
+const navClass = (to, path) => ({ isActive }) => (isActive || (to === '/settings' && path.startsWith('/evaluation')) ? 'active' : '');
+
 const pageTitle = (path) => (path === '/' ? 'Home' : (PAGE_TITLES.find(([p]) => path.startsWith(p)) || ['', ''])[1]);
 
 export default function Shell() {
@@ -77,7 +117,7 @@ export default function Shell() {
           </Link>
           <nav className="sidenav">
             {NAV.map(({ to, label, icon: Icon, end }) => (
-              <NavLink key={to} to={to} end={end}>
+              <NavLink key={to} to={to} end={end} className={navClass(to, location.pathname)}>
                 <Icon size={19} aria-hidden="true" />
                 {label}
               </NavLink>
@@ -102,7 +142,6 @@ export default function Shell() {
           <header className="topbar">
             <Link to="/" className="brand brand-mobile" aria-label="Tilapiers home">
               <span className="brand-mark"><FishMark /></span>
-              <span>Tilapiers</span>
             </Link>
             <span className="topbar-title">{pageTitle(location.pathname)}</span>
             {system?.demo && (
@@ -114,16 +153,7 @@ export default function Shell() {
               </span>
             )}
             <span className="topbar-spacer" />
-            {location.pathname !== '/' && !location.pathname.startsWith('/sample') && (
-              <Link to="/sample" className="btn primary sm topbar-cta"><Plus size={16} aria-hidden="true" />Start scan</Link>
-            )}
-            <ThemeToggle />
-            <Link to="/profile" className="btn ghost icon topbar-user" aria-label={`Profile: ${user.full_name}`}>
-              <UserRound size={20} aria-hidden="true" />
-            </Link>
-            <button type="button" className="btn ghost icon" onClick={logout} aria-label="Log out">
-              <LogOut size={20} aria-hidden="true" />
-            </button>
+            <AccountMenu user={user} demo={Boolean(system?.demo)} logout={logout} />
           </header>
           <main id="main" className="content" tabIndex={-1}>
             <Outlet />
@@ -132,7 +162,7 @@ export default function Shell() {
 
         <nav className="bottomnav" aria-label="Main navigation">
           {NAV.map(({ to, label, icon: Icon, end }) => (
-            <NavLink key={to} to={to} end={end} aria-label={label}>
+            <NavLink key={to} to={to} end={end} aria-label={label} className={navClass(to, location.pathname)}>
               <Icon size={22} aria-hidden="true" />
               <span aria-hidden="true">{label}</span>
             </NavLink>

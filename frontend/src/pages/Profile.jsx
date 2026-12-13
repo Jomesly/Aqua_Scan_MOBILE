@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, CircleHelp, KeyRound, LogOut, Save } from 'lucide-react';
-import { Button, Card, Field, Notice, useToast } from '../components/ui';
+import { BookOpen, CircleHelp, KeyRound, Save } from 'lucide-react';
+import { Button, Card, Disclosure, Field, Notice, useToast } from '../components/ui';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 
 export default function Profile() {
-  const { user, refresh, logout } = useAuth();
+  const { user, refresh } = useAuth();
   const toast = useToast();
   const [name, setName] = useState(user.full_name || '');
   const [pw, setPw] = useState({ current_password: '', new_password: '', confirm: '' });
@@ -44,16 +44,16 @@ export default function Profile() {
         <p>Signed in as <strong>{user.username}</strong></p>
       </div>
       {error && <Notice kind="error">{error}</Notice>}
-      <div className="grid-2">
+      <div className="stack narrow">
         <Card title="Your details">
           <form onSubmit={saveName} className="stack">
             <Field label="Full name" htmlFor="fullname">
               <input id="fullname" className="input" value={name} onChange={(e) => setName(e.target.value)} required />
             </Field>
-            <Button type="submit" className="primary" busy={busy === 'name'} icon={Save}>Save</Button>
+            <div><Button type="submit" className="primary" busy={busy === 'name'} icon={Save}>Save</Button></div>
           </form>
         </Card>
-        <Card title="Change password">
+        <Disclosure summary="Change password">
           <form onSubmit={savePw} className="stack">
             <Field label="Current password" htmlFor="cur">
               <input id="cur" type="password" className="input" autoComplete="current-password" value={pw.current_password}
@@ -67,17 +67,16 @@ export default function Profile() {
               <input id="rep" type="password" className="input" autoComplete="new-password" value={pw.confirm}
                 onChange={(e) => setPw({ ...pw, confirm: e.target.value })} required />
             </Field>
-            <Button type="submit" className="primary" busy={busy === 'pw'} icon={KeyRound}>Change password</Button>
+            <div><Button type="submit" busy={busy === 'pw'} icon={KeyRound}>Change password</Button></div>
           </form>
-        </Card>
+        </Disclosure>
       </div>
-      <Card title="Help & information">
+      <Card title="Help & information" className="narrow">
         <div className="row wrap">
           <Link to="/faqs" className="btn"><CircleHelp size={18} aria-hidden="true" />FAQs</Link>
           <Link to="/about" className="btn"><BookOpen size={18} aria-hidden="true" />About Us</Link>
         </div>
       </Card>
-      <div><Button className="ghost" icon={LogOut} onClick={logout}>Log out</Button></div>
     </div>
   );
 }

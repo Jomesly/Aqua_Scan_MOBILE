@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Archive, Camera, ChevronLeft, LineChart as LineIcon, ListChecks, Pencil } from 'lucide-react';
-import { Button, Card, Empty, LoadError, Loading, Notice, Stat, useToast } from '../components/ui';
+import { Archive, ArchiveRestore, Camera, ChevronLeft, ChevronRight, LineChart as LineIcon, ListChecks, Pencil, X } from 'lucide-react';
+import { ActionMenu, Card, Disclosure, Empty, LoadError, Loading, Notice, ResponsiveList, Stat, useToast } from '../components/ui';
 import { DemoTag, HealthBadge, ReadinessBadge } from '../components/Status';
 import { GrowthChart } from '../components/charts';
 import { CriteriaList } from '../components/Assessment';
@@ -66,13 +66,14 @@ export default function Pond() {
             pond.stocked_count && `${pond.stocked_count.toLocaleString()} fish`].filter(Boolean).join(' · ')}</p>
         </div>
         <div className="page-actions">
-          <Button className="sm" icon={Pencil} onClick={() => setEditing((v) => !v)}>{editing ? 'Close' : 'Edit'}</Button>
-          <Button className="sm ghost" icon={Archive} busy={busy === 'archive'} onClick={toggleArchive}>
-            {pond.archived ? 'Restore' : 'Archive'}
-          </Button>
-          {!pond.archived && (
-            <Link className="btn primary" to={`/sample?pond=${pond.id}`}><Camera size={18} aria-hidden="true" />Start scan</Link>
+          {!pond.archived && !editing && (
+            <Link className="btn primary" to={`/sample?pond=${pond.id}`}><Camera size={18} aria-hidden="true" />Start scan for this pond</Link>
           )}
+          <ActionMenu label={`More for ${pond.name}`} items={[
+            { label: editing ? 'Close editor' : 'Edit pond', icon: editing ? X : Pencil, onClick: () => setEditing((v) => !v) },
+            { label: pond.archived ? 'Restore pond' : 'Archive pond', icon: pond.archived ? ArchiveRestore : Archive,
+              disabled: busy === 'archive', onClick: toggleArchive },
+          ]} />
         </div>
       </div>
 
@@ -96,7 +97,9 @@ export default function Pond() {
           </Card>
           <Card title="Harvest readiness" hint={`${a.readiness.met ?? 0} of 5 indicators met`}>
             <ReadinessBadge value={a.readiness.status} size="lg" />
-            <CriteriaList criteria={a.readiness.criteria} />
+            <Disclosure card={false} summary="Readiness criteria" meta={`${a.readiness.met ?? 0} of 5 met`}>
+              <CriteriaList criteria={a.readiness.criteria} />
+            </Disclosure>
           </Card>
         </div>
       ) : (
@@ -120,32 +123,50 @@ export default function Pond() {
       </Card>
 
       <Card title="Sampling-round history" flush>
-        {rounds.length === 0 ? <p className="card-pad muted">No rounds yet.</p> : (
-          <div className="table-wrap">
-            <table className="data">
-              <thead>
-                <tr><th>Date</th><th className="num">Day</th><th className="num">Fish</th><th className="num">Avg g</th>
-                  <th>Health</th><th>Readiness</th><th>Your check</th></tr>
-              </thead>
-              <tbody>
-                {rounds.map((r) => (
-                  <tr key={r.id}>
-                    <td><Link to={`/rounds/${r.id}`}>{fmtDate(r.sampled_at)}</Link>
-                      {r.status === 'draft' && <span className="tag">Draft</span>}
-                      {!r.board_mode && <span className="tag">No board</span>}</td>
-                    <td className="num">{fmtNum(r.days_of_culture, 0)}</td>
-                    <td className="num">{r.n_fish}</td>
-                    <td className="num">{fmtNum(r.avg_weight_g, 0)}</td>
-                    <td><HealthBadge value={r.health} /></td>
-                    <td><ReadinessBadge value={r.readiness} /></td>
-                    <td className="small">{r.tech_health || r.tech_readiness
-                      ? `${r.tech_health || '—'} / ${r.tech_readiness || '—'}` : <span className="subtle">not yet</span>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <ResponsiveList
+          label="Sampling rounds"
+          items={rounds}
+          getKey={(r) => r.id}
+          empty={<p className="card-pad muted">No rounds yet.</p>}
+          renderTable={() => (
+            <div className="table-wrap">
+              <table className="data">
+                <thead>
+                  <tr><th>Date</th><th className="num">Day</th><th className="num">Fish</th><th className="num">Avg g</th>
+                    <th>Health</th><th>Readiness</th><th>Your check</th></tr>
+                </thead>
+                <tbody>
+                  {rounds.map((r) => (
+                    <tr key={r.id}>
+                      <td><Link to={`/rounds/${r.id}`}>{fmtDate(r.sampled_at)}</Link>
+                        {r.status === 'draft' && <span className="tag">Draft</span>}
+                        {!r.board_mode && <span className="tag">No board</span>}</td>
+                      <td className="num">{fmtNum(r.days_of_culture, 0)}</td>
+                      <td className="num">{r.n_fish}</td>
+                      <td className="num">{fmtNum(r.avg_weight_g, 0)}</td>
+                      <td><HealthBadge value={r.health} /></td>
+                      <td><ReadinessBadge value={r.readiness} /></td>
+                      <td className="small">{r.tech_health || r.tech_readiness
+                        ? `${r.tech_health || '—'} / ${r.tech_readiness || '—'}` : <span className="subtle">not yet</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          renderCard={(r) => (
+            <Link to={`/rounds/${r.id}`} className="round-row">
+              <span className="round-row-top">
+                <strong>{fmtDate(r.sampled_at)}</strong>
+                <span className="subtle">{r.n_fish} fish{r.avg_weight_g != null ? ` · ${fmtNum(r.avg_weight_g, 0)} g` : ''}</span>
+                {r.status === 'draft' && <span className="tag">Draft</span>}
+                {!r.board_mode && <span className="tag">No board</span>}
+              </span>
+              <span className="round-row-badges"><HealthBadge value={r.health} /><ReadinessBadge value={r.readiness} /></span>
+              <ChevronRight size={18} aria-hidden="true" className="round-row-chev" />
+            </Link>
+          )}
+        />
       </Card>
     </div>
   );

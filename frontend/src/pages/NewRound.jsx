@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Camera, CloudSun, Images, Printer, ScanLine, Sun, Trees } from 'lucide-react';
-import { Button, Card, Empty, Field, LoadError, Loading, Notice, Segmented } from '../components/ui';
+import { Button, Disclosure, Empty, Field, LoadError, Loading, Notice, Segmented } from '../components/ui';
 import { ApiLink } from '../components/ApiMedia';
 import { DemoTag } from '../components/Status';
 import { api, useResource } from '../lib/api';
-import { fmtDate, todayIso } from '../lib/format';
+import { fmtDate, fmtNum, todayIso } from '../lib/format';
 
 function daysBetween(a, b) {
   if (!a || !b) return '';
@@ -64,12 +64,21 @@ export default function NewRound() {
     } catch (ex) { setErr(ex.message); setBusy(false); }
   };
 
+  const docSet = form.days_of_culture !== '' && form.days_of_culture != null;
+  const nSet = form.fish_count_n !== '' && form.fish_count_n != null;
+  const detailsMeta = (
+    <>
+      <span>{form.sampled_at === todayIso() ? 'Today' : fmtDate(form.sampled_at)}</span>
+      {docSet ? <span>Day {form.days_of_culture}</span> : <span className="not-set">Days of culture not set</span>}
+      {nSet ? <span>{fmtNum(Number(form.fish_count_n), 0)} fish</span> : <span className="not-set">Fish count not set</span>}
+    </>
+  );
+
   return (
-    <form className="stack narrow" onSubmit={submit}>
+    <form className="stack narrow scan-setup" onSubmit={submit}>
       <div className="page-head">
         <span className="eyebrow">New sampling round</span>
         <h1>Which pond are you sampling?</h1>
-        <p>After this you will photograph each fish on the board (both sides), then weigh and measure it.</p>
       </div>
 
       <div className="pond-pick" role="radiogroup" aria-label="Pond">
@@ -82,7 +91,7 @@ export default function NewRound() {
         ))}
       </div>
 
-      <Card title="Round details">
+      <Disclosure summary="Round details (optional)" meta={detailsMeta} className="round-details">
         <div className="form-grid two">
           <Field label="Sampling date" htmlFor="date">
             <input id="date" type="date" className="input" value={form.sampled_at} max={todayIso()}
@@ -96,23 +105,8 @@ export default function NewRound() {
             <input id="n" type="number" min="0" inputMode="numeric" className="input" value={form.fish_count_n} onChange={set('fish_count_n')} />
           </Field>
         </div>
-      </Card>
-
-      <Card title="Photographs">
-        <Segmented name="mode" label="Photo source" value={form.board_mode} onChange={(v) => setForm({ ...form, board_mode: v })}
-          options={[{ value: 'board', label: 'Sampling board', icon: ScanLine },
-            { value: 'public', label: 'Public / test photos (no board)', icon: Images }]} />
-        {form.board_mode === 'board' ? (
-          <p className="subtle" style={{ marginTop: 8 }}>
-            All four corner markers must be visible. They give every photo its scale, so length and weight can be measured.{' '}
-            <ApiLink href="/api/board.pdf" download="tilapiers-sampling-board.pdf" target="_blank" rel="noreferrer"><Printer size={14} aria-hidden="true" style={{ verticalAlign: '-2px' }} /> Print the board</ApiLink>
-          </p>
-        ) : (
-          <Notice kind="warn">Without the board there is no scale. Fish are <strong>screened only</strong>; length, weight and K show
-            “No scale: not measured”, and harvest readiness cannot be assessed for this round.</Notice>
-        )}
-        <div style={{ marginTop: 12 }}>
-          <span className="label-text">Capture condition</span>
+        <div className="field">
+          <span className="label-text" id="cond-label">Capture condition</span>
           <Segmented name="cond" label="Capture condition" value={form.capture_condition}
             onChange={(v) => setForm({ ...form, capture_condition: v })}
             options={[{ value: 'open sunlight', label: 'Sunlight', icon: Sun },
@@ -121,12 +115,25 @@ export default function NewRound() {
         <Field label="Notes (optional)" htmlFor="notes">
           <textarea id="notes" className="textarea" rows={2} value={form.notes} onChange={set('notes')} />
         </Field>
-      </Card>
+        <p className="subtle">
+          With the board, all four corner markers must be visible: they give every photo its scale.{' '}
+          <ApiLink className="inline-link" href="/api/board.pdf" download="tilapiers-sampling-board.pdf" target="_blank" rel="noreferrer">
+            <Printer size={14} aria-hidden="true" style={{ verticalAlign: '-2px' }} /> Print the board</ApiLink>
+        </p>
+      </Disclosure>
 
-      {err && <Notice kind="error">{err}</Notice>}
-      <div className="row wrap">
-        <Button type="submit" className="primary" busy={busy} icon={Camera}>Start round</Button>
-        <Link to="/" className="btn ghost">Cancel</Link>
+      <div className="scan-go">
+        <Segmented name="mode" label="Photo source" value={form.board_mode} onChange={(v) => setForm({ ...form, board_mode: v })}
+          options={[{ value: 'board', label: 'Sampling board', icon: ScanLine },
+            { value: 'public', label: 'No board', icon: Images }]} />
+        {form.board_mode !== 'board' && (
+          <Notice kind="warn">No board, no scale: fish are <strong>screened only</strong>. Length, weight and harvest readiness are not measured.</Notice>
+        )}
+        {err && <Notice kind="error">{err}</Notice>}
+        <div className="row">
+          <Button type="submit" className="primary scan-start" busy={busy} icon={Camera}>Start round</Button>
+          <Link to="/" className="btn ghost">Cancel</Link>
+        </div>
       </div>
     </form>
   );

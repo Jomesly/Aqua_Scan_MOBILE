@@ -29,6 +29,14 @@ export default [
     },
   },
   {
+    files: ['e2e/**/*.js', 'playwright.config.js'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      globals: { ...globals.node, ...globals.browser },
+    },
+  },
+  {
     files: ['src/**/*.test.js', 'src/offline/nodeSqliteAdapter.js'],
     languageOptions: {
       globals: {

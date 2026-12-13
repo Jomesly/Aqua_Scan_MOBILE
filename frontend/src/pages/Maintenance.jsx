@@ -1,21 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  ChevronRight, Database, Download, FileText, FlaskConical, Printer, RotateCcw, Save, Scale, ScanLine,
+  ChevronLeft, ChevronRight, Database, Download, FileText, FlaskConical, Printer, RotateCcw, Save, Scale, ScanLine,
   SlidersHorizontal, Upload,
 } from 'lucide-react';
-import { Button, Card, Field, LoadError, Loading, Notice, useToast } from '../components/ui';
+import { Button, Card, Disclosure, Field, LoadError, Loading, Notice, Segmented, useToast } from '../components/ui';
 import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { ProvisionalTag } from '../components/Status';
 import { api, useResource } from '../lib/api';
 import { fmtDateTime, fmtNum } from '../lib/format';
 
-const TABS = [
-  { key: 'cutoffs', label: 'Cutoffs', icon: SlidersHorizontal },
-  { key: 'weight', label: 'Weight model', icon: Scale },
-  { key: 'board', label: 'Board', icon: ScanLine },
-  { key: 'backup', label: 'Backup', icon: Database },
-  { key: 'content', label: 'Pages', icon: FileText },
+const SECTIONS = [
+  { key: 'cutoffs', label: 'Cutoffs', hint: 'Health and harvest-readiness thresholds', icon: SlidersHorizontal },
+  { key: 'weight', label: 'Weight model', hint: 'Length–weight curve and fitting', icon: Scale },
+  { key: 'board', label: 'Sampling board', hint: 'Printable board with corner markers', icon: ScanLine },
+  { key: 'backup', label: 'Backup & restore', hint: 'Download or restore all records and photos', icon: Database },
+  { key: 'content', label: 'Help pages', hint: 'Edit the FAQs and About Us pages', icon: FileText },
 ];
 
 function useAction() {
@@ -87,16 +87,16 @@ function Cutoffs() {
         <Button className="primary" icon={Save} busy={act.busy === 'save'} disabled={!changed} onClick={save}>Save cutoffs</Button>
         <button type="button" className="btn ghost" onClick={() => setVals(data.defaults)}><RotateCcw size={16} aria-hidden="true" />Load defaults</button>
       </div>
-      <Card title="Change history" flush>
-        {data.history.length === 0 ? <p className="card-pad muted">No changes yet.</p> : (
-          <div className="table-wrap">
+      <Disclosure summary="Change history" meta={data.history.length ? `${data.history.length} changes` : 'No changes yet'}>
+        {data.history.length === 0 ? <p className="muted">No changes yet.</p> : (
+          <div className="table-wrap" role="region" aria-label="Change history" tabIndex={0}>
             <table className="data">
               <thead><tr><th>When</th><th>Who</th><th>Changes</th><th>Confirmed</th></tr></thead>
               <tbody>
                 {data.history.map((h) => (
                   <tr key={h.id}>
                     <td>{fmtDateTime(h.ts)}</td><td>{h.user}</td>
-                    <td className="small">{Object.entries(h.changes).map(([k, [a, b]]) => `${data.labels[k] || k}: ${a} → ${b}`).join('; ') || '—'}</td>
+                    <td className="small wrap-cell">{Object.entries(h.changes).map(([k, [a, b]]) => `${data.labels[k] || k}: ${a} → ${b}`).join('; ') || '—'}</td>
                     <td>{h.confirmed ? 'Yes' : 'No'}</td>
                   </tr>
                 ))}
@@ -104,7 +104,7 @@ function Cutoffs() {
             </table>
           </div>
         )}
-      </Card>
+      </Disclosure>
     </div>
   );
 }
@@ -224,12 +224,9 @@ function ContentEditor() {
   if (!draft) return null;
   const save = async () => { if (await act.run('save', () => api.put(`/api/content/${key}`, { title: draft.title, body_md: draft.body_md }), 'Page saved')) reload(); };
   return (
-    <Card title="Edit help pages" hint="Simple formatting: ## heading, - list item, **bold**, *italic*.">
-      <div className="row wrap" role="tablist" aria-label="Page">
-        {[['faqs', 'FAQs'], ['about', 'About Us']].map(([k, l]) => (
-          <button key={k} type="button" role="tab" aria-selected={key === k} className="tab" onClick={() => setKey(k)}>{l}</button>
-        ))}
-      </div>
+    <Card title="Edit help pages" hint="Simple formatting: ## heading, - list item, **bold**, *italic*." className="stack-card">
+      <Segmented name="content-page" label="Page to edit" value={key} onChange={setKey}
+        options={[{ value: 'faqs', label: 'FAQs' }, { value: 'about', label: 'About Us' }]} />
       <Field label="Title" htmlFor="ct"><input id="ct" className="input" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} /></Field>
       <Field label="Content" htmlFor="cb"><textarea id="cb" className="textarea mono" rows={18} value={draft.body_md} onChange={(e) => setDraft({ ...draft, body_md: e.target.value })} /></Field>
       {act.error && <Notice kind="error">{act.error}</Notice>}
@@ -241,34 +238,50 @@ function ContentEditor() {
 const PANELS = { cutoffs: Cutoffs, weight: WeightModel, board: Board, backup: Backup, content: ContentEditor };
 
 export default function Maintenance() {
-  const [tab, setTab] = useState(() => {
-    const initial = new URLSearchParams(window.location.search).get('tab');
-    return initial && PANELS[initial] ? initial : 'cutoffs';
-  });
-  const Panel = PANELS[tab] || Cutoffs;
-  const select = (k) => { setTab(k); window.history.replaceState(null, '', `?tab=${k}`); };
+  const [params] = useSearchParams();
+  const tab = params.get('tab');
+  const section = SECTIONS.find((x) => x.key === tab && PANELS[x.key]);
+
+  if (section) {
+    const Panel = PANELS[section.key];
+    return (
+      <div className="stack">
+        <Link to="/settings" className="back-link"><ChevronLeft size={18} aria-hidden="true" />Settings</Link>
+        <div className="page-head">
+          <span className="eyebrow">Settings</span>
+          <h1>{section.label}</h1>
+        </div>
+        <Panel />
+      </div>
+    );
+  }
+
   return (
-    <div className="stack">
+    <div className="stack narrow">
       <div className="page-head">
         <span className="eyebrow">Settings</span>
         <h1>Settings</h1>
-        <p>Status cutoffs, the weight model, the sampling board, backups, and help pages.</p>
       </div>
-      <div className="tabs scroll" role="tablist" aria-label="Settings sections">
-        {TABS.map(({ key, label, icon: Icon }) => (
-          <button key={key} type="button" role="tab" aria-selected={tab === key} className="tab" onClick={() => select(key)}>
-            <Icon size={16} aria-hidden="true" />{label}
-          </button>
-        ))}
-      </div>
-      <Panel />
-      <Card
-        flush
-        title="Results & accuracy"
-        icon={FlaskConical}
-        hint="Detector benchmarks, weight-model error, agreement with your recorded checks, and full CSV exports."
-        actions={<Link to="/evaluation" className="btn">Open results<ChevronRight size={16} aria-hidden="true" /></Link>}
-      />
+      <nav aria-label="Settings sections">
+        <ul className="settings-index card flush">
+          {SECTIONS.map(({ key, label, hint, icon: Icon }) => (
+            <li key={key}>
+              <Link to={`/settings?tab=${key}`} className="settings-row">
+                <Icon size={20} aria-hidden="true" />
+                <span><strong>{label}</strong><small>{hint}</small></span>
+                <ChevronRight size={18} aria-hidden="true" className="settings-chev" />
+              </Link>
+            </li>
+          ))}
+          <li>
+            <Link to="/evaluation" className="settings-row">
+              <FlaskConical size={20} aria-hidden="true" />
+              <span><strong>Results &amp; accuracy</strong><small>Benchmarks, agreement with your checks, CSV exports</small></span>
+              <ChevronRight size={18} aria-hidden="true" className="settings-chev" />
+            </Link>
+          </li>
+        </ul>
+      </nav>
     </div>
   );
 }

@@ -1,15 +1,25 @@
 import { useState } from 'react';
-import { Download, FlaskConical, Scale, Stethoscope, Target } from 'lucide-react';
-import { Card, LoadError, Loading, Notice, Stat } from '../components/ui';
+import { Download, Scale, Stethoscope, Target } from 'lucide-react';
+import { Card, Disclosure, LoadError, Loading, Notice, Stat } from '../components/ui';
 import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { LineChart } from '../components/charts';
 import { useResource } from '../lib/api';
 import { fmtNum, fmtPct } from '../lib/format';
 
+/** A sideways-scrolling table region with a visible hint; the label column stays pinned. */
+function ScrollTable({ label, children }) {
+  return (
+    <div className="scroll-region">
+      <p className="scroll-hint" aria-hidden="true">Scroll sideways for more columns →</p>
+      <div className="table-wrap pin-first" role="region" aria-label={label} tabIndex={0}>{children}</div>
+    </div>
+  );
+}
+
 function Confusion({ m, rowLabel = 'System', colLabel = 'Your check' }) {
   if (!m?.n) return <p className="muted small">No paired assessments yet.</p>;
   return (
-    <div className="table-wrap">
+    <div className="table-wrap" role="region" aria-label={`${rowLabel} vs ${colLabel}`} tabIndex={0}>
       <table className="confusion">
         <caption className="sr-only">Rows: {rowLabel}. Columns: {colLabel}.</caption>
         <thead>
@@ -30,7 +40,7 @@ function Confusion({ m, rowLabel = 'System', colLabel = 'Your check' }) {
 
 function Table10({ t }) {
   return (
-    <div className="table-wrap">
+    <ScrollTable label="Detector benchmark, paper Table 10">
       <table className="data">
         <thead><tr><th>Metric</th>{t.models.map((m) => <th key={m} className="num">{m}{m === 'YOLOv8s' && <span className="tag">deployed</span>}</th>)}</tr></thead>
         <tbody>
@@ -45,7 +55,7 @@ function Table10({ t }) {
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollTable>
   );
 }
 
@@ -63,7 +73,8 @@ function WeightModelTable({ fit }) {
   if (!fit) return <p className="muted small">No fitted model yet. Fit it in Settings → Weight model once enough fish have scale weights.</p>;
   const rows = ['linear', 'poly'].map((k) => ({ key: k, ...fit[k] }));
   return (
-    <div className="table-wrap">
+    <>
+    <ScrollTable label="Weight model cross-validation">
       <table className="data">
         <thead><tr><th>Model</th><th>Terms kept</th><th className="num">R²</th><th className="num">RMSE g</th><th className="num">MAE g</th>
           <th className="num">MARE %</th><th className="num">MXAE g</th><th className="num">MXRE %</th></tr></thead>
@@ -79,8 +90,9 @@ function WeightModelTable({ fit }) {
           ))}
         </tbody>
       </table>
-      <p className="subtle card-pad">Cross-validated ({fit.cv_scheme}) on {fit.n} fish. The degree-2 model is kept only if it lowers the validation RMSE by at least 5 %.</p>
-    </div>
+    </ScrollTable>
+    <p className="subtle">Cross-validated ({fit.cv_scheme}) on {fit.n} fish. The degree-2 model is kept only if it lowers the validation RMSE by at least 5 %.</p>
+    </>
   );
 }
 
@@ -93,57 +105,21 @@ export default function Evaluation() {
 
   return (
     <div className="stack">
-      <div className="page-head row-between wrap">
-        <div>
-          <span className="eyebrow">Results &amp; accuracy</span>
-          <h1>How well does Tilapiers agree with the references?</h1>
-          <p>Detector benchmarks, weight-model accuracy against the facility scale, and status agreement with your recorded checks.</p>
-        </div>
-        <div className="page-actions">
+      <div className="page-head">
+        <span className="eyebrow">Results &amp; accuracy</span>
+        <h1>How well does Tilapiers agree with your checks?</h1>
+      </div>
+      <div className="row-between wrap eval-bar">
+        <label className="toggle">
+          <input type="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} />
+          Include demo data ({data.demo_rounds} of {data.rounds_used} rounds)
+        </label>
+        <div className="row export-row" role="group" aria-label="Export">
+          <span className="subtle">Export</span>
           <ApiLink className="btn" href="/api/export/fish.csv" download="tilapiers-fish.csv"><Download size={18} aria-hidden="true" />Fish CSV</ApiLink>
           <ApiLink className="btn" href="/api/export/rounds.csv" download="tilapiers-rounds.csv"><Download size={18} aria-hidden="true" />Rounds CSV</ApiLink>
         </div>
       </div>
-      <label className="toggle">
-        <input type="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} />
-        Include demo data ({data.demo_rounds} of {data.rounds_used} completed rounds are demo data)
-      </label>
-
-      <Card title="Disease screening detector" icon={FlaskConical}
-        hint="Paper Table 10: three YOLO versions, small scale, same deduplicated split of the public dataset.">
-        <Table10 t={b.table10} />
-        <p className="subtle card-pad">{b.table10.note} Best value in each row is highlighted.</p>
-        <h3 className="sub">Weighted scores (paper Table 11)</h3>
-        <div className="table-wrap">
-          <table className="data">
-            <thead><tr><th>Weighting (P / R / mAP50 / CPU)</th>{b.table11.models.map((m) => <th key={m} className="num">{m}</th>)}</tr></thead>
-            <tbody>
-              {b.table11.rows.map(([label, vals]) => (
-                <tr key={label}><td>{label}</td>{vals.map((v, i) => <td key={i} className={`num ${v === Math.max(...vals) ? 'best' : ''}`}>{v}</td>)}</tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <Notice kind="info">Deployed screening model: <strong>{b.deployed?.name}</strong>
-          {b.deployed?.available ? ` (${b.deployed.classes.join(', ')})` : `, unavailable: ${b.deployed?.error}`}.
-          Red sores is the weakest flag (AP50 0.30, trained as Aeromonas). More checked red-sore photos are the first improvement.</Notice>
-      </Card>
-
-      {b.curve && (
-        <Card title="YOLOv8s training run" hint={`100 epochs. Final epoch: precision ${fmtNum(b.final_epoch.precision, 3)}, recall ${fmtNum(b.final_epoch.recall, 3)}, mAP50 ${fmtNum(b.final_epoch.map50, 3)}, mAP50-95 ${fmtNum(b.final_epoch.map50_95, 3)} (validation split).`}>
-          <LineChart rows={b.curve} x="epoch" xLabel="epoch"
-            series={[{ key: 'precision', label: 'Precision' }, { key: 'recall', label: 'Recall' },
-              { key: 'map50', label: 'mAP50' }, { key: 'map50_95', label: 'mAP50-95' }]} />
-          <div className="bench-images">
-            {b.images.map((n) => (
-              <ApiLink key={n} href={`/api/benchmarks/${n}`} target="_blank" rel="noreferrer">
-                <ApiImage src={`/api/benchmarks/${n}`} alt={n.replace(/[_.]/g, ' ')} loading="lazy" />
-                <span className="xs">{n.replace(/\.(png|jpg)$/, '').replace(/_/g, ' ')}</span>
-              </ApiLink>
-            ))}
-          </div>
-        </Card>
-      )}
 
       <Card title="Screening vs your checks" icon={Stethoscope} hint={`${data.screening.n_reviewed} fish checked. Only checked fish count. Record optional checks for a sample of Normal fish as well as flagged fish on each round's page to measure missed defects.`}>
         <div className="stats three">
@@ -173,11 +149,12 @@ export default function Evaluation() {
         </Card>
       </div>
 
-      <Card title="Weight estimation" icon={Scale} hint="Paper Table 12 format, filled with the current fit">
-        <WeightModelTable fit={data.weight_model.last_fit} />
-        <ErrorStat label="Length vs ruler:" e={data.length_error} unit="cm" />
-        <ErrorStat label="Weight vs scale:" e={data.weight_error} unit="g" />
-        <ErrorStat label="Average weight per round:" e={data.avg_weight_error} unit="g" />
+      <Card title="Measurement error" icon={Scale} hint="Image length and estimated weight against the ruler and the facility scale">
+        <div className="stack">
+          <ErrorStat label="Length vs ruler:" e={data.length_error} unit="cm" />
+          <ErrorStat label="Weight vs scale:" e={data.weight_error} unit="g" />
+          <ErrorStat label="Average weight per round:" e={data.avg_weight_error} unit="g" />
+        </div>
       </Card>
 
       <Card title="Image-quality retake rate" hint="Share of uploaded photographs that failed the check and had to be retaken">
@@ -187,6 +164,46 @@ export default function Evaluation() {
           <Stat label="Uploaded" value={data.retakes.total} />
         </div>
       </Card>
+
+      <Disclosure summary="Weight model fit (paper Table 12)">
+        <WeightModelTable fit={data.weight_model.last_fit} />
+      </Disclosure>
+
+      <Disclosure summary="Detector benchmarks (paper Tables 10–11)" meta="YOLO versions">
+        <p className="subtle">Three YOLO versions, small scale, same deduplicated split of the public dataset. {b.table10.note} Best value in each row is highlighted.</p>
+        <Table10 t={b.table10} />
+        <h3 className="sub">Weighted scores (paper Table 11)</h3>
+        <ScrollTable label="Weighted scores, paper Table 11">
+          <table className="data">
+            <thead><tr><th>Weighting (P / R / mAP50 / CPU)</th>{b.table11.models.map((m) => <th key={m} className="num">{m}</th>)}</tr></thead>
+            <tbody>
+              {b.table11.rows.map(([label, vals]) => (
+                <tr key={label}><td>{label}</td>{vals.map((v, i) => <td key={i} className={`num ${v === Math.max(...vals) ? 'best' : ''}`}>{v}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </ScrollTable>
+        <Notice kind="info">Deployed screening model: <strong>{b.deployed?.name}</strong>
+          {b.deployed?.available ? ` (${b.deployed.classes.join(', ')})` : `, unavailable: ${b.deployed?.error}`}.
+          Red sores is the weakest flag (AP50 0.30, trained as Aeromonas). More checked red-sore photos are the first improvement.</Notice>
+      </Disclosure>
+
+      {b.curve && (
+        <Disclosure summary="YOLOv8s training run" meta="100 epochs">
+          <p className="subtle">Final epoch: precision {fmtNum(b.final_epoch.precision, 3)}, recall {fmtNum(b.final_epoch.recall, 3)}, mAP50 {fmtNum(b.final_epoch.map50, 3)}, mAP50-95 {fmtNum(b.final_epoch.map50_95, 3)} (validation split).</p>
+          <LineChart rows={b.curve} x="epoch" xLabel="epoch"
+            series={[{ key: 'precision', label: 'Precision' }, { key: 'recall', label: 'Recall' },
+              { key: 'map50', label: 'mAP50' }, { key: 'map50_95', label: 'mAP50-95' }]} />
+          <div className="bench-images">
+            {b.images.map((n) => (
+              <ApiLink key={n} href={`/api/benchmarks/${n}`} target="_blank" rel="noreferrer">
+                <ApiImage src={`/api/benchmarks/${n}`} alt={n.replace(/[_.]/g, ' ')} loading="lazy" />
+                <span className="xs">{n.replace(/\.(png|jpg)$/, '').replace(/_/g, ' ')}</span>
+              </ApiLink>
+            ))}
+          </div>
+        </Disclosure>
+      )}
     </div>
   );
 }

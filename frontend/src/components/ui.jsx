@@ -1,9 +1,12 @@
-import { createContext, useCallback, useContext, useState } from 'react';
-import { AlertCircle, CheckCircle2, Info, Loader2, TriangleAlert } from 'lucide-react';
+import {
+  Children, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState,
+  useSyncExternalStore,
+} from 'react';
+import { AlertCircle, CheckCircle2, ChevronRight, Info, Loader2, MoreHorizontal, TriangleAlert } from 'lucide-react';
 
-export function Card({ title, hint, icon: Icon, actions, children, className = '', flush = false, as: As = 'section' }) {
+export function Card({ title, hint, icon: Icon, actions, children, className = '', flush = false, as: As = 'section', id }) {
   return (
-    <As className={`card ${flush ? 'flush' : ''} ${className}`}>
+    <As id={id} className={`card ${flush ? 'flush' : ''} ${className}`}>
       {(title || actions) && (
         <div className={`card-head ${flush ? 'card-pad' : ''}`} style={flush ? { marginBottom: 0 } : undefined}>
           <div>
@@ -88,9 +91,10 @@ export function LoadError({ error, onRetry }) {
   );
 }
 
-export function Button({ busy, children, icon: Icon, className = '', ...props }) {
+export function Button({ busy, children, icon: Icon, className = '', disabled, ...props }) {
+  // `disabled` and `aria-busy` come after the spread, so a caller's props can never re-enable a busy button.
   return (
-    <button className={`btn ${className}`} disabled={busy || props.disabled} aria-busy={busy || undefined} {...props}>
+    <button className={`btn ${className}`} {...props} disabled={Boolean(busy || disabled)} aria-busy={busy || undefined}>
       {busy ? <Loader2 size={18} className="spin" aria-hidden="true" /> : Icon ? <Icon size={18} aria-hidden="true" /> : null}
       {children}
     </button>
@@ -98,10 +102,20 @@ export function Button({ busy, children, icon: Icon, className = '', ...props })
 }
 
 export function Field({ label, htmlFor, help, error, children }) {
+  const helpId = help && !error ? `${htmlFor}-help` : null;
+  const errorId = error ? `${htmlFor}-error` : null;
+  const describedBy = [helpId, errorId].filter(Boolean).join(' ') || undefined;
+  // Bind the help / error text to the control the label points at. Always map, so the child keeps its identity
+  // (and focus) when an error appears or clears.
+  const content = Children.map(children, (child) => {
+    if (!describedBy || !isValidElement(child) || child.props.id !== htmlFor) return child;
+    const own = child.props['aria-describedby'];
+    return cloneElement(child, { 'aria-describedby': own ? `${own} ${describedBy}` : describedBy });
+  });
   return (
     <div className="field">
       <label htmlFor={htmlFor}>{label}</label>
-      {children}
+      {content}
       {help && !error && <span className="help" id={`${htmlFor}-help`}>{help}</span>}
       {error && (
         <span className="error" id={`${htmlFor}-error`}>
@@ -153,3 +167,131 @@ export function ToastProvider({ children }) {
 }
 
 export const useToast = () => useContext(ToastCtx);
+
+/* ---- Progressive disclosure, overflow menus and responsive lists ------------------ */
+
+/** A styled <details>. `meta` is a short line shown in the summary (e.g. "not set" hints). */
+export function Disclosure({ summary, meta, children, defaultOpen = false, className = '', card = true, id }) {
+  // Only the first render sets `open`; afterwards the browser owns the toggle state.
+  const [initialOpen] = useState(defaultOpen);
+  return (
+    <details id={id} className={`disclosure ${card ? 'card' : ''} ${className}`} open={initialOpen || undefined}>
+      <summary>
+        <ChevronRight size={18} aria-hidden="true" />
+        <span className="disclosure-title">{summary}</span>
+        {meta ? <span className="disclosure-meta">{meta}</span> : null}
+      </summary>
+      <div className="disclosure-body">{children}</div>
+    </details>
+  );
+}
+
+/**
+ * A "⋯" button that opens a small menu. Closes on Escape, an outside click, or after a choice, and
+ * returns focus to its trigger. Items: { label, icon, onClick, to (render prop for links), danger, disabled }.
+ */
+export function ActionMenu({ label, items, placement = 'down', icon: TriggerIcon = MoreHorizontal, triggerClassName = 'btn ghost icon',
+  triggerContent, header, className = '' }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  const menuId = useId();
+
+  const close = useCallback((restoreFocus = true) => {
+    setOpen(false);
+    if (restoreFocus) triggerRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointer = (e) => {
+      if (wrapRef.current?.contains(e.target)) return;
+      close(false);
+      // Outside click on something that takes no focus: hand focus back to the trigger instead of <body>.
+      setTimeout(() => {
+        const a = document.activeElement;
+        if (!a || a === document.body) triggerRef.current?.focus({ preventScroll: true });
+      }, 0);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(true); } };
+    // Tabbing out of the menu closes it (focus has already moved on, so don't pull it back).
+    const onFocusOut = (e) => { if (e.relatedTarget && !wrapRef.current?.contains(e.relatedTarget)) close(false); };
+    const wrap = wrapRef.current;
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    wrap?.addEventListener('focusout', onFocusOut);
+    // Move focus into the menu so keyboard users land on the first choice.
+    menuRef.current?.querySelector('[role="menuitem"]:not([disabled])')?.focus();
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+      wrap?.removeEventListener('focusout', onFocusOut);
+    };
+  }, [open, close]);
+
+  const onMenuKey = (e) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const els = [...(menuRef.current?.querySelectorAll('[role="menuitem"]:not([disabled])') || [])];
+    if (!els.length) return;
+    const i = els.indexOf(document.activeElement);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? els.length - 1
+      : e.key === 'ArrowDown' ? (i + 1) % els.length : (i - 1 + els.length) % els.length;
+    els[next].focus();
+  };
+
+  return (
+    <div className={`action-menu ${placement === 'up' ? 'up' : ''} ${className}`} ref={wrapRef}>
+      <button ref={triggerRef} type="button" className={triggerClassName} aria-label={label} aria-haspopup="menu"
+        aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => setOpen((v) => !v)}>
+        {triggerContent ?? <TriggerIcon size={20} aria-hidden="true" />}
+      </button>
+      {open && (
+        <div className="action-menu-pop">
+          {header ? <div className="action-menu-header">{header}</div> : null}
+          <div role="menu" id={menuId} aria-label={label} ref={menuRef} onKeyDown={onMenuKey}>
+            {items.filter(Boolean).map((item) => {
+              const { label: itemLabel, icon: Icon, onClick, danger, disabled, render } = item;
+              const cls = `action-menu-item ${danger ? 'danger' : ''}`;
+              const body = <>{Icon ? <Icon size={18} aria-hidden="true" /> : null}<span>{itemLabel}</span></>;
+              if (render) return <span key={itemLabel} role="none">{render({ className: cls, role: 'menuitem', onClick: () => close(false), children: body })}</span>;
+              return (
+                <button key={itemLabel} type="button" role="menuitem" className={cls} disabled={disabled}
+                  onClick={() => { close(true); onClick?.(); }}>
+                  {body}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const NARROW_QUERY = '(max-width: 639.98px)';
+const subscribeNarrow = (cb) => {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {};
+  const mq = window.matchMedia(NARROW_QUERY);
+  mq.addEventListener('change', cb);
+  return () => mq.removeEventListener('change', cb);
+};
+const getNarrow = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(NARROW_QUERY).matches : false);
+
+/** True below 640 px. */
+export function useIsNarrow() {
+  return useSyncExternalStore(subscribeNarrow, getNarrow, () => false);
+}
+
+/** A table at 640 px and up, a card list below it. Only one of the two is rendered. */
+export function ResponsiveList({ items, getKey, renderTable, renderCard, label, empty = null }) {
+  const narrow = useIsNarrow();
+  if (!items.length) return empty;
+  if (!narrow) return renderTable();
+  return (
+    <ul className="rlist" aria-label={label}>
+      {items.map((item) => <li key={getKey(item)} className="rlist-item">{renderCard(item)}</li>)}
+    </ul>
+  );
+}
