@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { fetchApiBlob } from '../lib/api';
-import { getApiBaseUrl } from '../lib/serverConfig';
+import { fetchApiBlob, isOfflineMode } from '../lib/api.js';
+import { getApiBaseUrl } from '../lib/serverConfig.js';
 
 /**
  * Renders an API-hosted image.
@@ -10,11 +10,12 @@ import { getApiBaseUrl } from '../lib/serverConfig';
  */
 export function ApiImage({ src, alt = '', ...props }) {
   const baseUrl = getApiBaseUrl();
+  const useBlobFetch = Boolean(baseUrl) || isOfflineMode();
   const [blobUrl, setBlobUrl] = useState(null);
 
   useEffect(() => {
     setBlobUrl(null);
-    if (!baseUrl || !src) {
+    if (!useBlobFetch || !src) {
       return undefined;
     }
     const controller = new AbortController();
@@ -32,9 +33,9 @@ export function ApiImage({ src, alt = '', ...props }) {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [baseUrl, src]);
+  }, [useBlobFetch, src]);
 
-  if (!baseUrl) {
+  if (!useBlobFetch) {
     return <img src={src} alt={alt} {...props} />;
   }
   return <img src={blobUrl || undefined} alt={alt} {...props} />;
@@ -42,14 +43,15 @@ export function ApiImage({ src, alt = '', ...props }) {
 
 /**
  * Renders a link to an authenticated API resource (PDF, PNG, CSV, ZIP, photo).
- * On same-origin web, behaves as a normal anchor. On cross-origin mobile, fetches
- * with the Bearer header and opens or downloads the blob cleanly.
+ * On same-origin web, behaves as a normal anchor. On cross-origin mobile or
+ * offline mode, fetches via `fetchApiBlob` and opens or downloads the blob cleanly.
  */
 export function ApiLink({ href, download, children, onClick, ...props }) {
   const baseUrl = getApiBaseUrl();
+  const useBlobFetch = Boolean(baseUrl) || isOfflineMode();
   const [busy, setBusy] = useState(false);
 
-  if (!baseUrl) {
+  if (!useBlobFetch) {
     return (
       <a href={href} download={download} onClick={onClick} {...props}>
         {children}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ChevronDown, ChevronUp, LogIn, RotateCcw, Scale, Server, ShieldCheck, Sprout } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Cpu, LogIn, RotateCcw, Scale, Server, ShieldCheck, Sprout } from 'lucide-react';
 import { FishMark, ThemeToggle } from '../components/Shell';
 import { Button, Field, Notice } from '../components/ui';
 import { probeServerConnection } from '../lib/api';
@@ -19,17 +19,19 @@ export default function Login() {
   const { user, system, login, refresh } = useAuth();
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  const native = isNativePlatform();
   const [form, setForm] = useState({ username: '', password: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
   const [activeServer, setActiveServer] = useState(() => getApiBaseUrl());
   const [hasOverride, setHasOverride] = useState(() => Boolean(getStoredServerUrl()));
-  const [serverOpen, setServerOpen] = useState(() => isNativePlatform() && !getApiBaseUrl());
+  const [serverOpen, setServerOpen] = useState(false);
   const [serverInput, setServerInput] = useState(() => getApiBaseUrl());
   const [serverBusy, setServerBusy] = useState(false);
   const [serverStatus, setServerStatus] = useState(null);
 
+  const offlineActive = native && !activeServer;
   const next = params.get('next') || '/';
 
   if (user) return <Navigate to={next.startsWith('/login') ? '/' : next} replace />;
@@ -43,7 +45,7 @@ export default function Login() {
       navigate(next.startsWith('/login') ? '/' : next, { replace: true });
     } catch (err) {
       setError(err.message);
-      if (err?.status === 0) setServerOpen(true);
+      if (err?.status === 0 && !offlineActive) setServerOpen(true);
     } finally {
       setBusy(false);
     }
@@ -73,7 +75,11 @@ export default function Login() {
       await refresh();
       setServerStatus({
         kind: 'info',
-        text: effective ? `Connected to ${effective}` : 'Connected to default same-origin server.',
+        text: effective
+          ? `Connected to ${effective}`
+          : native
+            ? 'Using Offline Mode (On-Device AI).'
+            : 'Connected to default same-origin server.',
       });
     } catch (err) {
       setServerStatus({ kind: 'error', text: err.message });
@@ -95,10 +101,20 @@ export default function Login() {
     setError(null);
     setServerStatus({
       kind: 'info',
-      text: envDefault ? `Reset to build default (${envDefault}).` : 'Reset to same-origin default.',
+      text: envDefault
+        ? `Reset to build default (${envDefault}).`
+        : native
+          ? 'Switched to Offline Mode (On-Device AI).'
+          : 'Reset to same-origin default.',
     });
     await refresh();
   };
+
+  const modeLabel = activeServer
+    ? activeServer
+    : native
+      ? 'Offline Mode (On-Device AI)'
+      : 'Same origin';
 
   return (
     <div className="login-wrap">
@@ -127,7 +143,11 @@ export default function Login() {
           </div>
           <div>
             <h1>Log in</h1>
-            <p className="muted login-lede">Use the account your administrator set up for you.</p>
+            <p className="muted login-lede">
+              {offlineActive
+                ? 'Running 100% offline with on-device AI. Sign in with a local account.'
+                : 'Use the account your administrator set up for you.'}
+            </p>
           </div>
           <form onSubmit={submit} className="stack" noValidate>
             <Field label="Username" htmlFor="username">
@@ -151,18 +171,20 @@ export default function Login() {
               onClick={() => setServerOpen((v) => !v)}
             >
               <span className="server-toggle-label">
-                <Server size={15} aria-hidden="true" />
-                <span>Server URL</span>
-                <code className="server-pill">{activeServer || 'Same origin'}</code>
+                {offlineActive ? <Cpu size={15} aria-hidden="true" /> : <Server size={15} aria-hidden="true" />}
+                <span>{offlineActive ? 'Mode' : 'Server URL'}</span>
+                <code className="server-pill">{modeLabel}</code>
               </span>
               {serverOpen ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
             </button>
             {serverOpen && (
               <form id="server-url-panel" className="server-panel" onSubmit={applyServerUrl} noValidate>
                 <Field
-                  label="Backend server address"
+                  label="Backend server address (optional)"
                   htmlFor="server-url"
-                  help="Example: http://192.168.1.50:8000 for local Wi-Fi demos. Leave blank for same-origin web."
+                  help={native
+                    ? 'Leave blank for Offline Mode (On-Device AI), or enter a LAN server such as http://192.168.1.50:8000.'
+                    : 'Example: http://192.168.1.50:8000 for local Wi-Fi demos. Leave blank for same-origin web.'}
                 >
                   <input
                     id="server-url"
@@ -182,7 +204,7 @@ export default function Login() {
                   <Button type="submit" className="sm" busy={serverBusy}>Save &amp; check</Button>
                   {hasOverride && (
                     <Button type="button" className="sm ghost" icon={RotateCcw} onClick={resetServerUrl}>
-                      Reset
+                      {native ? 'Use Offline Mode' : 'Reset'}
                     </Button>
                   )}
                 </div>

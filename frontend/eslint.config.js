@@ -29,7 +29,7 @@ export default [
     },
   },
   {
-    files: ['src/**/*.test.js'],
+    files: ['src/**/*.test.js', 'src/offline/nodeSqliteAdapter.js'],
     languageOptions: {
       globals: {
         ...globals.node,

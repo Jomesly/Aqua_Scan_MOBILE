@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isNativePlatform } from './mobile.js';
 import {
   clearSessionToken,
   getApiBaseUrl,
@@ -13,6 +14,14 @@ export class ApiError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+/**
+ * Native Android runs 100% offline by default whenever no external Server URL is set.
+ * Desktop browsers (and Android with an explicit Server URL) use HTTP requests.
+ */
+export function isOfflineMode() {
+  return isNativePlatform() && !getApiBaseUrl();
 }
 
 function unreachableMessage(baseUrl) {
@@ -32,7 +41,32 @@ function buildAuthInit(baseUrl, headers = {}) {
   return { headers: nextHeaders, credentials: 'same-origin' };
 }
 
+function maybeRedirectOn401(path) {
+  if (path === '/api/auth/login' || path === '/api/auth/me') return;
+  if (typeof window === 'undefined' || !window.location) return;
+  const here = window.location.pathname + window.location.search;
+  if (!window.location.pathname.startsWith('/login')) {
+    window.location.assign(`/login?next=${encodeURIComponent(here)}`);
+  }
+}
+
+async function offlineRequest(method, path, body) {
+  const { getDefaultLocalApi } = await import('../offline/localApi.js');
+  const localApi = await getDefaultLocalApi();
+  try {
+    return await localApi.request(method, path, body);
+  } catch (err) {
+    const status = typeof err?.status === 'number' ? err.status : 500;
+    if (status === 401) maybeRedirectOn401(path);
+    throw new ApiError(err?.message || `Request failed (${status})`, status);
+  }
+}
+
 async function request(method, path, body, isForm = false) {
+  if (isOfflineMode()) {
+    return offlineRequest(method, path, body);
+  }
+
   const baseUrl = getApiBaseUrl();
   const url = resolveApiUrl(path, baseUrl);
   const authInit = buildAuthInit(baseUrl);
@@ -73,12 +107,7 @@ async function request(method, path, body, isForm = false) {
   }
   if (res.status === 401) {
     if (baseUrl) clearSessionToken();
-    if (path !== '/api/auth/login' && path !== '/api/auth/me') {
-      const here = window.location.pathname + window.location.search;
-      if (!window.location.pathname.startsWith('/login')) {
-        window.location.assign(`/login?next=${encodeURIComponent(here)}`);
-      }
-    }
+    maybeRedirectOn401(path);
   }
   if (!res.ok) {
     let detail = data?.detail;
@@ -92,6 +121,17 @@ async function request(method, path, body, isForm = false) {
  * Fetch an authenticated binary resource (photo, chart, PDF, CSV, backup) as a Blob.
  */
 export async function fetchApiBlob(path, { signal } = {}) {
+  if (isOfflineMode()) {
+    const { getDefaultLocalApi } = await import('../offline/localApi.js');
+    const localApi = await getDefaultLocalApi();
+    try {
+      return await localApi.fetchBlob(path);
+    } catch (err) {
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      throw new ApiError(err?.message || `Request failed (${status})`, status);
+    }
+  }
+
   const baseUrl = getApiBaseUrl();
   const url = resolveApiUrl(path, baseUrl);
   const authInit = buildAuthInit(baseUrl);
@@ -121,6 +161,10 @@ export async function probeServerConnection(candidateUrl, { timeoutMs = 5000 } =
     throw new ApiError(checked.error, 0);
   }
   const baseUrl = checked.value;
+  if (!baseUrl && isNativePlatform()) {
+    return offlineRequest('GET', '/api/system');
+  }
+
   const url = resolveApiUrl('/api/system', baseUrl);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
