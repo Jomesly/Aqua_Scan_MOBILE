@@ -179,8 +179,11 @@ if ($Notes.Length -gt 2000) { throw 'Release notes must be at most 2000 characte
 
 $currentVersion = [string]$pkg.version
 $currentCode = [int]$pkg.aquascan.versionCode
-if ((Compare-Semver $Version $currentVersion) -le 0) { throw "Version $Version must be greater than the current $currentVersion." }
-$newCode = if ($Mode -eq 'apk') { $currentCode + 1 } else { $currentCode }
+# The very first release (v1.0.0) ships the version already in package.json, so equal is allowed
+# only when that tag does not exist yet; versionCode then stays as it is.
+$isFirstRelease = ((Compare-Semver $Version $currentVersion) -eq 0) -and -not (& git -C $RepoRoot tag --list "v$Version")
+if (-not $isFirstRelease -and (Compare-Semver $Version $currentVersion) -le 0) { throw "Version $Version must be greater than the current $currentVersion." }
+$newCode = if ($Mode -eq 'apk' -and -not $isFirstRelease) { $currentCode + 1 } else { $currentCode }
 
 Write-Host ''
 Write-Host "Aqua Scan release v$Version ($Mode) - DRY RUN, nothing is uploaded" -ForegroundColor Green
