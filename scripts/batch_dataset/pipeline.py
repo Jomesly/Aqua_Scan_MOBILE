@@ -6,8 +6,8 @@ lazily inside the functions that need them, never at module import time.
 
 Design notes
 ------------
-* Splits are made per *video file*, so frames from one video never land in two splits
-  (no train/valid/test leakage between near-identical consecutive frames).
+* Splits are made per *group* of videos (default: 1 video = 1 group, or via ``video_groups.csv``),
+  so clips of the same fish/batch never land in two splits (no train/valid/test leakage).
 * No Gaussian blur is applied anywhere here. Blur augmentation belongs in Roboflow ->
   Generate Version -> Train-only Augmentations.
 * The Roboflow API key is read from the environment / Colab Secrets and is never logged.
@@ -15,9 +15,13 @@ Design notes
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import random
+import shutil
+import struct
+import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,7 +32,13 @@ import numpy as np
 
 SPLITS = ("train", "valid", "test")
 VIDEO_EXTENSIONS = (".mp4", ".mov", ".avi", ".mkv", ".m4v", ".webm")
-EXPECTED_CLASSES = {0: "Healthy", 1: "Aeromonas", 2: "TiLV"}
+# Pre-label vocabulary: no disease names. The source model's class 0 is "Healthy"; every
+# other source class (any defect) is collapsed into a single "body lesion" class.
+PRELABEL_CLASSES = {0: "healthy tilapia", 1: "body lesion"}
+PRELABEL_MODES = ("lesion_boxes", "none")
+_SOURCE_HEALTHY_ID = 0
+_SOURCE_CLASS_COUNT = 3
+DEFAULT_DEDUP_THRESHOLD = 0  # 0 = dedup off: keep every sampled frame (matches the study)
 IMGSZ = 640
 _SHARPNESS_MAX_SIDE = 640  # measure sharpness at a resolution-independent scale
 
@@ -71,25 +81,60 @@ def _split_counts(n: int, ratios: Sequence[float]) -> tuple[int, int, int]:
     return n - want_valid - want_test, want_valid, want_test
 
 
+def load_video_groups(groups_csv: str | os.PathLike) -> dict[str, str]:
+    """Read ``video_groups.csv`` (header ``filename,group_id``) -> ``{filename: group_id}``."""
+    with Path(groups_csv).open(newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        if not reader.fieldnames or {"filename", "group_id"} - {f.strip() for f in reader.fieldnames}:
+            raise ValueError("video_groups.csv must have the header: filename,group_id")
+        mapping: dict[str, str] = {}
+        for row in reader:
+            name = (row.get("filename") or "").strip()
+            group = (row.get("group_id") or "").strip()
+            if name and group:
+                mapping[name] = group
+    return mapping
+
+
+def split_video_groups(
+    video_paths: Iterable[str | os.PathLike],
+    groups_csv: str | os.PathLike | None = None,
+    ratios: Sequence[float] = (0.7, 0.2, 0.1),
+    seed: int = 42,
+) -> dict[str, list[Path]]:
+    """Deterministically assign *groups* of videos to ``train`` / ``valid`` / ``test``.
+
+    ``groups_csv`` (optional, ``filename,group_id``) keeps clips of the same fish or batch in
+    the same split. Videos not listed, or all videos when no CSV is given, are their own
+    group (1 video = 1 group). A CSV filename may be the full name or just the stem.
+    The result depends only on the set of paths, the groups and ``seed``; no video (and no
+    group) ever appears in more than one split.
+    """
+    paths = sorted({Path(p) for p in video_paths}, key=lambda p: str(p))
+    mapping = load_video_groups(groups_csv) if groups_csv and Path(groups_csv).exists() else {}
+    groups: dict[str, list[Path]] = {}
+    for path in paths:
+        gid = mapping.get(path.name, mapping.get(path.stem))
+        key = f"csv:{gid}" if gid is not None else f"video:{path}"
+        groups.setdefault(key, []).append(path)
+    order = sorted(groups)  # stable base order, then seeded shuffle
+    random.Random(seed).shuffle(order)
+    n_train, n_valid, n_test = _split_counts(len(order), ratios)
+    bounds = {
+        "train": order[:n_train],
+        "valid": order[n_train : n_train + n_valid],
+        "test": order[n_train + n_valid : n_train + n_valid + n_test],
+    }
+    return {split: sorted((v for k in keys for v in groups[k]), key=lambda p: str(p)) for split, keys in bounds.items()}
+
+
 def split_videos(
     video_paths: Iterable[str | os.PathLike],
     ratios: Sequence[float] = (0.7, 0.2, 0.1),
     seed: int = 42,
 ) -> dict[str, list[Path]]:
-    """Deterministically assign whole videos to ``train`` / ``valid`` / ``test``.
-
-    The result depends only on the *set* of paths and ``seed`` (input order is ignored),
-    and no video ever appears in more than one split.
-    """
-    paths = sorted({Path(p) for p in video_paths}, key=lambda p: str(p))
-    order = list(paths)
-    random.Random(seed).shuffle(order)
-    n_train, n_valid, n_test = _split_counts(len(order), ratios)
-    return {
-        "train": sorted(order[:n_train], key=lambda p: str(p)),
-        "valid": sorted(order[n_train : n_train + n_valid], key=lambda p: str(p)),
-        "test": sorted(order[n_train + n_valid : n_train + n_valid + n_test], key=lambda p: str(p)),
-    }
+    """Video-level split with 1 video = 1 group (see :func:`split_video_groups`)."""
+    return split_video_groups(video_paths, None, ratios, seed)
 
 
 # ------------------------------------------------------------------- frame quality tools
@@ -139,13 +184,13 @@ class ExtractionStats:
 def select_frames(
     frames: Iterable[tuple[int, np.ndarray]],
     sharpness_min: float = 60.0,
-    dedup_threshold: int = 6,
+    dedup_threshold: int = DEFAULT_DEDUP_THRESHOLD,
 ) -> Iterator[tuple[int, np.ndarray, str]]:
     """Classify sampled frames as ``kept`` / ``blurry`` / ``duplicate``.
 
     Yields ``(frame_idx, frame, verdict)``. Duplicates are measured against the *last kept*
     frame, so a slow drift still eventually produces a new frame, while a static scene is
-    collapsed to one image.
+    collapsed to one image. ``dedup_threshold <= 0`` disables dedup (every sharp frame is kept).
     """
     last_hash: int | None = None
     for idx, frame in frames:
@@ -153,11 +198,160 @@ def select_frames(
             yield idx, frame, "blurry"
             continue
         h = dhash(frame)
-        if last_hash is not None and hamming(h, last_hash) <= dedup_threshold:
+        if dedup_threshold > 0 and last_hash is not None and hamming(h, last_hash) <= dedup_threshold:
             yield idx, frame, "duplicate"
             continue
         last_hash = h
         yield idx, frame, "kept"
+
+
+# ------------------------------------------------------------------ HDR (iPhone) handling
+HDR_TRANSFERS = ("arib-std-b67", "smpte2084")  # HLG, PQ
+_FFPROBE_FIELDS = "pix_fmt,color_transfer,color_primaries,avg_frame_rate,r_frame_rate"
+
+
+def probe_video_stream(video_path: str | os.PathLike, runner: Callable[..., "subprocess.CompletedProcess"] = subprocess.run) -> dict | None:
+    """First video stream's colour/frame-rate fields via ``ffprobe``; ``None`` if unavailable."""
+    if runner is subprocess.run and shutil.which("ffprobe") is None:
+        return None
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", f"stream={_FFPROBE_FIELDS}", "-of", "json", str(video_path)]
+    try:
+        proc = runner(cmd, capture_output=True, text=True, timeout=60)
+        if proc.returncode != 0:
+            return None
+        streams = json.loads(proc.stdout or "{}").get("streams") or []
+        return streams[0] if streams and isinstance(streams[0], dict) else None
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+        return None
+
+
+def is_hdr_video(video_path: str | os.PathLike, runner: Callable[..., "subprocess.CompletedProcess"] = subprocess.run) -> bool:
+    """True for HDR/10-bit sources (iPhone HLG/PQ ``.MOV``). ``False`` when ``ffprobe`` is unavailable.
+
+    HDR means: ``pix_fmt`` contains ``10`` (e.g. ``yuv420p10le``), or ``color_transfer`` is
+    ``arib-std-b67`` / ``smpte2084``, or ``color_primaries`` is ``bt2020``.
+    """
+    info = probe_video_stream(video_path, runner)
+    if not info:
+        return False
+    return (
+        "10" in str(info.get("pix_fmt", ""))
+        or str(info.get("color_transfer", "")).lower() in HDR_TRANSFERS
+        or str(info.get("color_primaries", "")).lower() == "bt2020"
+    )
+
+
+def _parse_rate(text: str | None) -> float:
+    try:
+        num, _, den = (text or "").partition("/")
+        value = float(num) / (float(den) if den else 1.0)
+        return value if value > 0 else 0.0
+    except (ValueError, ZeroDivisionError):
+        return 0.0
+
+
+def build_tonemap_filter(fps: float, use_zscale: bool = True) -> str:
+    """ffmpeg ``-vf`` chain: sample at ``fps`` then tone-map HDR (BT.2020) -> SDR BT.709 RGB.
+
+    ``use_zscale=True``: ``zscale`` + ``tonemap=hable`` (best quality, needs libzimg).
+    ``use_zscale=False``: ``colorspace=all=bt709:iall=bt2020:fast=1`` (works on any build).
+    """
+    sample = f"fps={fps:g}"
+    if use_zscale:
+        convert = (
+            "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+            "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+        )
+    else:
+        convert = "colorspace=all=bt709:iall=bt2020:fast=1,format=yuv420p"
+    return f"{sample},{convert},scale=in_range=tv:in_color_matrix=bt709,format=rgb24"
+
+
+def build_ffmpeg_command(video_path: str | os.PathLike, fps: float, use_zscale: bool = True) -> list[str]:
+    """Command streaming tone-mapped frames to stdout as concatenated PNG images."""
+    return [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(video_path),
+        "-an", "-sn", "-vf", build_tonemap_filter(fps, use_zscale),
+        "-f", "image2pipe", "-vcodec", "png", "-compression_level", "1", "pipe:1",
+    ]
+
+
+def has_zscale(runner: Callable[..., "subprocess.CompletedProcess"] = subprocess.run) -> bool:
+    """Whether the host ffmpeg was built with the ``zscale`` filter (libzimg)."""
+    try:
+        proc = runner(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return any(line.split()[1:2] == ["zscale"] for line in (proc.stdout or "").splitlines())
+
+
+def _read_png_stream(stream) -> Iterator[bytes]:
+    """Split a concatenated-PNG byte stream into individual PNG files."""
+    sig = b"\x89PNG\r\n\x1a\n"
+    while True:
+        head = stream.read(8)
+        if len(head) < 8:
+            return
+        if head != sig:
+            raise RuntimeError("ffmpeg produced an unexpected stream")
+        chunks = [head]
+        while True:
+            hdr = stream.read(8)
+            if len(hdr) < 8:
+                return
+            (length,) = struct.unpack(">I", hdr[:4])
+            body = stream.read(length + 4)  # data + CRC
+            chunks += [hdr, body]
+            if hdr[4:8] == b"IEND":
+                break
+        yield b"".join(chunks)
+
+
+def _run_ffmpeg_frames(cmd: list[str]) -> Iterator[np.ndarray]:
+    """Stream decoded frames from ffmpeg; raise ``RuntimeError`` if ffmpeg fails (even mid-video)."""
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        raise RuntimeError(f"Cannot launch ffmpeg ({type(exc).__name__})") from None
+    completed = False
+    try:
+        for png in _read_png_stream(proc.stdout):
+            frame = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+            if frame is not None:
+                yield frame
+        completed = True
+    finally:
+        proc.stdout.close()
+        try:
+            code = proc.wait(timeout=15)  # natural exit status once stdout is drained
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            code = proc.wait()
+    if completed and code != 0:
+        raise RuntimeError(f"ffmpeg tone-mapping failed (exit {code})")
+
+
+def _sample_frames_hdr(video_path: Path, fps: float, prefer_zscale: bool | None = None) -> Iterator[tuple[int, np.ndarray]]:
+    """Yield ``(source_frame_idx, bgr_frame)`` after HDR -> SDR BT.709 tone-mapping via ffmpeg.
+
+    Uses ``zscale``+``hable`` when available and falls back to ``colorspace`` automatically
+    (also if the zscale pipeline fails before producing any frame).
+    """
+    info = probe_video_stream(video_path) or {}
+    native = _parse_rate(info.get("avg_frame_rate")) or _parse_rate(info.get("r_frame_rate")) or 30.0
+    step = max(1.0, native / fps)
+    zscale = has_zscale() if prefer_zscale is None else prefer_zscale
+    for use_zscale in ([True, False] if zscale else [False]):
+        k = 0
+        try:
+            for frame in _run_ffmpeg_frames(build_ffmpeg_command(video_path, fps, use_zscale)):
+                yield round(k * step), frame
+                k += 1
+            return
+        except RuntimeError:
+            if k > 0 or not use_zscale:
+                raise
+            # zscale unavailable at runtime and nothing emitted yet -> retry with colorspace
 
 
 def _sample_frames(video_path: Path, fps: float) -> Iterator[tuple[int, np.ndarray]]:
@@ -191,12 +385,16 @@ def extract_frames(
     out_dir: str | os.PathLike,
     fps: float = 5.0,
     sharpness_min: float = 60.0,
-    dedup_threshold: int = 6,
+    dedup_threshold: int = DEFAULT_DEDUP_THRESHOLD,
     jpeg_quality: int = 95,
+    hdr: bool | None = None,
 ) -> ExtractionStats:
     """Sample up to ``fps`` frames/second from a video, keep only sharp, non-duplicate ones.
 
     Kept frames are written as ``<video_stem>_f<frame_idx>.jpg`` into ``out_dir``.
+    HDR sources (see :func:`is_hdr_video`; override with ``hdr=True/False``) are decoded through
+    ffmpeg with HDR -> SDR BT.709 tone-mapping so frames are not washed out; SDR videos use the
+    fast OpenCV path.
     """
     if fps <= 0:
         raise ValueError("fps must be > 0")
@@ -206,7 +404,8 @@ def extract_frames(
     stats = ExtractionStats(video=video_path.name)
 
     def counted() -> Iterator[tuple[int, np.ndarray]]:
-        for item in _sample_frames(video_path, fps):
+        use_hdr = (is_hdr_video(video_path) if hdr is None else hdr) and shutil.which("ffmpeg") is not None
+        for item in (_sample_frames_hdr(video_path, fps) if use_hdr else _sample_frames(video_path, fps)):
             stats.sampled += 1
             yield item
 
@@ -231,16 +430,17 @@ def extract_dataset(
     seed: int = 42,
     fps: float = 5.0,
     sharpness_min: float = 60.0,
-    dedup_threshold: int = 6,
+    dedup_threshold: int = DEFAULT_DEDUP_THRESHOLD,
+    groups_csv: str | os.PathLike | None = None,
     on_video: Callable[[ExtractionStats], None] | None = None,
 ) -> list[ExtractionStats]:
-    """Split videos, then extract each into ``<dataset_dir>/<split>/images``."""
+    """Group-aware split of videos, then extract each into ``<dataset_dir>/<split>/images``."""
     video_paths = list(video_paths)
     stems = [Path(v).stem for v in video_paths]
     dupes = sorted({s for s in stems if stems.count(s) > 1})
     if dupes:
         raise ValueError(f"Videos share a filename stem (frames would overwrite each other): {dupes}")
-    splits = split_videos(video_paths, ratios, seed)
+    splits = split_video_groups(video_paths, groups_csv, ratios, seed)
     rows: list[ExtractionStats] = []
     for split in SPLITS:
         for video in splits[split]:
@@ -291,10 +491,16 @@ def boxes_to_yolo_lines(
     return lines
 
 
-def assert_expected_classes(names: Mapping[int, str]) -> None:
-    got = {int(k): v for k, v in dict(names).items()}
-    if got != EXPECTED_CLASSES:
-        raise AssertionError(f"Model classes {got} != expected {EXPECTED_CLASSES}")
+def assert_source_model_classes(names: Mapping[int, str]) -> None:
+    """Sanity-check the existing weights: 3 classes with class 0 = healthy (by index, not by name)."""
+    got = {int(k): str(v) for k, v in dict(names).items()}
+    if len(got) != _SOURCE_CLASS_COUNT or got.get(_SOURCE_HEALTHY_ID, "").strip().lower() != "healthy":
+        raise AssertionError(f"Unexpected source model classes (need 3 classes, class 0 = Healthy): {got}")
+
+
+def remap_class(source_id: int) -> int:
+    """Source healthy -> 0 ("healthy tilapia"); any other source class -> 1 ("body lesion")."""
+    return 0 if int(source_id) == _SOURCE_HEALTHY_ID else 1
 
 
 def write_classes_file(dataset_dir: str | os.PathLike, names: Mapping[int, str]) -> Path:
@@ -340,24 +546,34 @@ def prelabel_frames(
     imgsz: int = IMGSZ,
     detector: Detector | None = None,
     names: Mapping[int, str] | None = None,
+    mode: str = "lesion_boxes",
 ) -> dict[str, int]:
     """Write YOLO ``.txt`` labels next to every extracted image, plus ``classes.txt``.
+
+    ``mode="lesion_boxes"``: run the model and write boxes using ``PRELABEL_CLASSES``
+    (0 healthy tilapia, 1 body lesion); no disease names ever appear in the output.
+    ``mode="none"``: write only ``classes.txt``; no model is loaded, no label files are made,
+    so fish polygons are drawn from scratch in Roboflow.
 
     Layout: ``<dataset_dir>/<split>/images/*.jpg`` -> ``<dataset_dir>/<split>/labels/*.txt``.
     Pass ``detector``/``names`` to inject a model (used by tests); otherwise ``weights_path``
     is loaded with ultralytics. Returns ``{"images": n, "boxes": n, "empty": n}``.
     """
+    if mode not in PRELABEL_MODES:
+        raise ValueError(f"mode must be one of {PRELABEL_MODES}, got {mode!r}")
+    root = Path(dataset_dir)
+    write_classes_file(root, PRELABEL_CLASSES)
+    totals = {"images": 0, "boxes": 0, "empty": 0}
+    if mode == "none":
+        return totals
     if detector is None:
         if weights_path is None:
             raise ValueError("weights_path or detector is required")
         detector, names = load_yolo_detector(weights_path, conf, imgsz)
     if names is None:
         raise ValueError("names are required with a custom detector")
-    assert_expected_classes(names)
-    root = Path(dataset_dir)
-    write_classes_file(root, names)
+    assert_source_model_classes(names)
 
-    totals = {"images": 0, "boxes": 0, "empty": 0}
     for split in SPLITS:
         images_dir = root / split / "images"
         if not images_dir.is_dir():
@@ -369,7 +585,9 @@ def prelabel_frames(
             if img is None:
                 continue
             h, w = img.shape[:2]
-            lines = boxes_to_yolo_lines(detector(img), w, h)
+            lines = boxes_to_yolo_lines(
+                [(remap_class(c), x1, y1, x2, y2) for c, x1, y1, x2, y2 in detector(img)], w, h
+            )
             (labels_dir / f"{img_path.stem}.txt").write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
             totals["images"] += 1
             totals["boxes"] += len(lines)
@@ -393,7 +611,7 @@ def draw_yolo_boxes(img_bgr: np.ndarray, labels: Iterable[tuple[int, float, floa
     """Return a copy of ``img_bgr`` with normalized YOLO boxes drawn on it."""
     out = img_bgr.copy()
     h, w = out.shape[:2]
-    palette = {0: (80, 175, 76), 1: (0, 140, 255), 2: (60, 60, 230)}
+    palette = {0: (80, 175, 76), 1: (60, 60, 230)}
     for cls, xc, yc, bw, bh in labels:
         x1, y1 = int((xc - bw / 2) * w), int((yc - bh / 2) * h)
         x2, y2 = int((xc + bw / 2) * w), int((yc + bh / 2) * h)
@@ -463,6 +681,32 @@ def _append_manifest(manifest_path: Path, filename: str, split: str, project: st
         os.fsync(fh.fileno())
 
 
+def manifest_split_conflicts(dataset_dir: str | os.PathLike, manifest_path: str | os.PathLike, project: str | None = None) -> list[str]:
+    """Filenames already uploaded under a *different* split than the dataset now assigns.
+
+    Re-splitting after uploading would leak a batch across remote splits; start a new manifest
+    (and a fresh Roboflow batch/project) instead.
+    """
+    path = Path(manifest_path)
+    if not path.exists():
+        return []
+    uploaded: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            rec = json.loads(line)
+            if project is None or rec.get("project") in (None, project):
+                uploaded[rec["file"]] = rec.get("split")
+        except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+            continue
+    root = Path(dataset_dir)
+    return sorted(
+        img.name
+        for split in SPLITS
+        for img in (root / split / "images").glob("*.jpg")
+        if uploaded.get(img.name) not in (None, split)
+    )
+
+
 def plan_uploads(
     dataset_dir: str | os.PathLike, manifest_path: str | os.PathLike, project: str | None = None
 ) -> list[tuple[str, Path, Path | None]]:
@@ -500,6 +744,12 @@ def upload_to_roboflow(
     * The API key is never printed; error messages are scrubbed of it.
     """
     scope = f"{workspace}/{project_name}"
+    conflicts = manifest_split_conflicts(dataset_dir, manifest_path, scope)
+    if conflicts:
+        raise ValueError(
+            f"{len(conflicts)} frames were uploaded under a different split (e.g. {conflicts[0]}). "
+            "The split/groups changed after uploading; use a new manifest file and Roboflow project/batch."
+        )
     plan = plan_uploads(dataset_dir, manifest_path, scope)
     skipped = len(load_manifest(manifest_path, scope))
     counts = {"planned": len(plan), "uploaded": 0, "failed": 0, "already_done": skipped}
@@ -523,7 +773,7 @@ def upload_to_roboflow(
     labelmap = (
         {i: n.strip() for i, n in enumerate(names_path.read_text(encoding="utf-8").splitlines()) if n.strip()}
         if names_path.exists()
-        else dict(EXPECTED_CLASSES)
+        else dict(PRELABEL_CLASSES)
     )
 
     manifest = Path(manifest_path)
