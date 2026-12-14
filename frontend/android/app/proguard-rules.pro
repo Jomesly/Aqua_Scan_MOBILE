@@ -52,3 +52,19 @@
 
 # Any class with native methods keeps its JNI method names
 -keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
+
+# ---------------------------------------------------------------------------
+# AndroidX Startup / WorkManager / Room. WorkManager (pulled in by the
+# updater and Capacitor) builds WorkDatabase_Impl reflectively through
+# Room's generated no-arg constructor; R8 full mode strips it otherwise and
+# InitializationProvider crashes at launch with NoSuchMethodException.
+# ---------------------------------------------------------------------------
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class androidx.work.impl.WorkDatabase_Impl { <init>(); }
+-keep class androidx.work.** { *; }
+-keep class androidx.room.** { *; }
+-keep class androidx.startup.** { *; }
+-keep class * extends androidx.startup.Initializer { <init>(); }
+-keepclassmembers class * extends androidx.work.ListenableWorker { public <init>(android.content.Context, androidx.work.WorkerParameters); }
+-dontwarn androidx.work.**
+-dontwarn androidx.room.**
