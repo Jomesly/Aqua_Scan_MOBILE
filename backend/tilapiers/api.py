@@ -1,10 +1,11 @@
 """HTTP API under /api. Session cookie and bearer token auth for a single operator account."""
 
 import time
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from . import auth
@@ -170,6 +171,7 @@ class RoundIn(BaseModel):
     fish_count_n: Optional[int] = Field(default=None, ge=0)
     capture_condition: Optional[str] = None
     notes: Optional[str] = None
+    capture_mode: Literal["single", "batch"] = "single"
 
 
 class RoundPatch(BaseModel):
@@ -236,6 +238,20 @@ async def upload_photo(fish_id: int, side: str, request: Request, file: UploadFi
     if len(data) > MAX_PHOTO_BYTES:
         raise HTTPException(413, "Photo is larger than 20 MB.")
     return call(svc(request).upload_photo, fish_id, side, data)
+
+
+@router.post("/rounds/{round_id}/batch-photo")
+async def upload_batch_photo(round_id: int, request: Request, file: UploadFile = File(...), _=Depends(current_user)):
+    data = await file.read(MAX_PHOTO_BYTES + 1)
+    if len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(413, "Photo is larger than 20 MB.")
+    # Segmentation + up to 50 screening passes: run off the event loop so other requests are not blocked.
+    return await run_in_threadpool(call, svc(request).upload_batch_photo, round_id, data)
+
+
+@router.delete("/rounds/{round_id}/batches/{batch_id}")
+def delete_batch(round_id: int, batch_id: str, request: Request, _=Depends(current_user)):
+    return call(svc(request).delete_batch, round_id, batch_id)
 
 
 @router.get("/photos/{photo_id}/{kind}")

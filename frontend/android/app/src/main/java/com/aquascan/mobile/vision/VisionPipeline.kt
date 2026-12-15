@@ -70,7 +70,7 @@ internal object VisionPipeline {
         }
     }
 
-    private fun loadBgrWithExif(file: File): Mat {
+    internal fun loadBgrWithExif(file: File): Mat {
         // Ignore OpenCV's built-in EXIF auto-rotation so ExifInterface applies it once deterministically.
         val flags = Imgcodecs.IMREAD_COLOR or Imgcodecs.IMREAD_IGNORE_ORIENTATION
         val raw = Imgcodecs.imread(file.absolutePath, flags)
@@ -118,7 +118,7 @@ internal object VisionPipeline {
         }
     }
 
-    private fun assessQuality(imgBgr: Mat): QualityResult {
+    internal fun assessQuality(imgBgr: Mat): QualityResult {
         val h = imgBgr.rows()
         val w = imgBgr.cols()
         val scale = VisionConstants.QUALITY_MAX_SIDE.toDouble() / max(h, w).toDouble()

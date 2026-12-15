@@ -52,6 +52,7 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     fish_count_n INTEGER,
     board_mode INTEGER NOT NULL DEFAULT 0,
     capture_condition TEXT,
+    capture_mode TEXT NOT NULL DEFAULT 'single',
     notes TEXT,
     status TEXT NOT NULL DEFAULT 'draft',
     snapshot_json TEXT,
@@ -123,10 +124,23 @@ export const ALLOWED_TABLES = new Set([
 const USERS_ROLE_CHECK_RE = /CHECK\s*\(\s*role\s+IN/i;
 
 /**
+ * Rounds from before batch photo mode get `capture_mode = 'single'`. Additive and idempotent;
+ * mirrors `Database._add_capture_mode()`.
+ */
+export async function addCaptureMode(db) {
+  const cols = await db.all('PRAGMA table_info(rounds)');
+  if (cols.some((c) => c.name === 'capture_mode')) return false;
+  await db.run("ALTER TABLE rounds ADD COLUMN capture_mode TEXT NOT NULL DEFAULT 'single'");
+  return true;
+}
+
+/**
  * Rebuild a legacy `users` table that still has `CHECK (role IN ...)` inside
  * one transaction, setting all existing rows' `role` to `'operator'`. Idempotent.
+ * Also adds the batch-mode `rounds.capture_mode` column to databases from older versions.
  */
 export async function migrateSchema(db) {
+  await addCaptureMode(db);
   const row = await db.one(
     "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'",
   );

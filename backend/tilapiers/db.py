@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS rounds (
     fish_count_n INTEGER,
     board_mode INTEGER NOT NULL DEFAULT 0,
     capture_condition TEXT,
+    capture_mode TEXT NOT NULL DEFAULT 'single',
     notes TEXT,
     status TEXT NOT NULL DEFAULT 'draft',
     snapshot_json TEXT,
@@ -120,9 +121,16 @@ class Database:
     def migrate_legacy(self):
         """Bring records written by older versions up to the current labels. Idempotent; also run after a restore."""
         with self._lock:
+            self._add_capture_mode()
             self._rename_disease_labels()
             self._rename_refer_label()
             self.conn.commit()
+
+    def _add_capture_mode(self):
+        """Rounds from before batch photo mode get capture_mode = 'single'. Additive and idempotent."""
+        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(rounds)")}
+        if "capture_mode" not in cols:
+            self.conn.execute("ALTER TABLE rounds ADD COLUMN capture_mode TEXT NOT NULL DEFAULT 'single'")
 
     def _rename_refer_label(self):
         """The severe status was "Refer to technician"; it is now "Needs action". Idempotent."""

@@ -63,7 +63,7 @@ export function createFishCamera({ isNative = isNativePlatform, cameraPlugin = C
      * and EXIF orientation correction. Returns a `File`/`Blob`, or `null` if the
      * user cancels the picker.
      */
-    async captureFishPhoto({ side = 'A', quality = 90 } = {}) {
+    async captureFishPhoto({ side = 'A', quality = 90, header = null } = {}) {
       if (!isNative()) {
         throw new CameraUnavailableError();
       }
@@ -81,7 +81,9 @@ export function createFishCamera({ isNative = isNativePlatform, cameraPlugin = C
           direction: CameraDirection.Rear,
           correctOrientation: true,
           saveToGallery: false,
-          promptLabelHeader: `Fish photo (Side ${String(side || 'A').toUpperCase()})`,
+          promptLabelHeader: typeof header === 'string' && header
+            ? header
+            : `Fish photo (Side ${String(side || 'A').toUpperCase()})`,
           promptLabelPhoto: 'Choose from Gallery',
           promptLabelPicture: 'Take Photo',
         });

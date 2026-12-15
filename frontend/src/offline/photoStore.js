@@ -53,6 +53,14 @@ export function buildPhotoPaths(roundId, fishId, side, stamp) {
   };
 }
 
+export function buildBatchPhotoPaths(roundId, stamp) {
+  const base = `uploads/round_${roundId}/batch_${stamp}`;
+  return {
+    rawPath: assertSafeUploadPath(`${base}.jpg`),
+    annotatedPath: assertSafeUploadPath(`${base}_annotated.jpg`),
+  };
+}
+
 /**
  * Native Android photo store backed by `@capacitor/filesystem` (`Directory.Data` = `filesDir`).
  */
