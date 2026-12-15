@@ -15,6 +15,7 @@ import java.util.concurrent.RejectedExecutionException
  * Methods:
  *   - getModelInfo() -> { name, available, error, classes }
  *   - processPhoto({ photoPath, annotatedPath, detConf }) — direct screening; legacy board options are ignored
+ *   - processBatchPhoto({ photoPath, annotatedPath, segConf, detConf }) — batch photo: segment, then screen each fish
  */
 @CapacitorPlugin(name = "AquaVision")
 class AquaVisionPlugin : Plugin() {
@@ -33,6 +34,9 @@ class AquaVisionPlugin : Plugin() {
     private var screener: OnnxScreener? = null
 
     @Volatile
+    private var segmenter: OnnxBatchSegmenter? = null
+
+    @Volatile
     private var destroyed: Boolean = false
 
     override fun load() {
@@ -47,6 +51,8 @@ class AquaVisionPlugin : Plugin() {
             opencvError = "OpenCV initialization failed: ${exc.message ?: exc.javaClass.simpleName}"
         }
         screener = OnnxScreener(context.applicationContext)
+        // Cheap to construct: the batch model is only extracted and loaded on the first batch photo.
+        segmenter = OnnxBatchSegmenter(context.applicationContext)
     }
 
     @PluginMethod
@@ -136,11 +142,79 @@ class AquaVisionPlugin : Plugin() {
         }
     }
 
+    /**
+     * Batch photo mode: count every tilapia, screen each one on a masked crop, save one annotated photo.
+     * Options: { photoPath, annotatedPath, segConf (default 0.65), detConf (default 0.25) }.
+     */
+    @PluginMethod
+    fun processBatchPhoto(call: PluginCall) {
+        if (destroyed) {
+            call.reject("AquaVision plugin has been destroyed.", "E_DESTROYED")
+            return
+        }
+        if (!opencvReady) {
+            call.reject(opencvError ?: "OpenCV native library is not available.")
+            return
+        }
+
+        val rawPhotoPath = call.getString("photoPath")
+        val rawAnnotatedPath = call.getString("annotatedPath")
+        val segConf = call.getDouble("segConf") ?: VisionConstants.DEFAULT_SEG_CONF
+        val detConf = call.getDouble("detConf") ?: VisionConstants.DEFAULT_DET_CONF
+
+        if (!segConf.isFinite() || segConf <= 0.0 || segConf > 1.0) {
+            call.reject("segConf must be a finite number in (0, 1].")
+            return
+        }
+        if (!detConf.isFinite() || detConf <= 0.0 || detConf > 1.0) {
+            call.reject("detConf must be a finite number in (0, 1].")
+            return
+        }
+
+        try {
+            worker.execute {
+                try {
+                    val activeScreener = screener
+                    val activeSegmenter = segmenter
+                    if (destroyed || activeScreener == null || activeSegmenter == null) {
+                        call.reject("AquaVision plugin has been destroyed.", "E_DESTROYED")
+                        return@execute
+                    }
+                    val appContext = context.applicationContext
+                    val photoFile = PathGuard.resolveReadablePhoto(appContext, rawPhotoPath)
+                    val annotatedFile = PathGuard.resolveWritableOutput(appContext, rawAnnotatedPath, photoFile)
+
+                    val result = BatchPipeline.processBatchPhoto(
+                        photoFile = photoFile,
+                        annotatedFile = annotatedFile,
+                        segConf = segConf,
+                        detConf = detConf,
+                        segmenter = activeSegmenter,
+                        screener = activeScreener,
+                    )
+                    call.resolve(result.toJSObject())
+                } catch (exc: SecurityException) {
+                    call.reject("Invalid file path: ${exc.message}", "E_INVALID_PATH")
+                } catch (exc: IllegalArgumentException) {
+                    call.reject(exc.message ?: "Invalid arguments.", "E_INVALID_ARGS")
+                } catch (exc: OutOfMemoryError) {
+                    call.reject("Not enough memory for this batch photo: retake it closer or with fewer fish.", "E_VISION_FAILED")
+                } catch (exc: Throwable) {
+                    call.reject("Batch processing failed: ${exc.message ?: exc.javaClass.simpleName}", "E_VISION_FAILED")
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            call.reject("AquaVision plugin has been destroyed.", "E_DESTROYED")
+        }
+    }
+
     override fun handleOnDestroy() {
         destroyed = true
         super.handleOnDestroy()
         worker.shutdownNow()
         screener?.close()
         screener = null
+        segmenter?.close()
+        segmenter = null
     }
 }

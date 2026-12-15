@@ -25,7 +25,7 @@ async function seededDb(t) {
   return db;
 }
 
-function testApi(db, { photoStore = createMemoryPhotoStore(), processPhoto, clock = now, sessionTtlSeconds } = {}) {
+function testApi(db, { photoStore = createMemoryPhotoStore(), processPhoto, processBatchPhoto, clock = now, sessionTtlSeconds } = {}) {
   const values = new Map();
   const storage = {
     getItem: (key) => values.get(key) ?? null,
@@ -33,7 +33,8 @@ function testApi(db, { photoStore = createMemoryPhotoStore(), processPhoto, cloc
     removeItem: (key) => values.delete(key),
   };
   const api = createLocalApi({
-    db, photoStore, storage, now: clock, sessionTtlSeconds, vision: { getModelInfo: () => modelInfo, processPhoto },
+    db, photoStore, storage, now: clock, sessionTtlSeconds,
+    vision: { getModelInfo: () => modelInfo, processPhoto, processBatchPhoto },
   });
   return { ...api, storage };
 }
@@ -409,6 +410,141 @@ test('fish CSV escapes formula-like text and preserves numeric cells', async (t)
   assert.deepEqual(exportedCells, formulaCells.map(([, escaped]) => ["'=1+1", escaped, '25', '-12.5']));
 });
 
+const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+
+function batchForm() {
+  const form = new FormData();
+  form.append('file', new Blob([jpegBytes], { type: 'image/jpeg' }), 'batch.jpg');
+  return form;
+}
+
+async function batchTestRound(t, options, captureMode = 'batch') {
+  const db = await seededDb(t);
+  const api = testApi(db, options);
+  await login(api.request);
+  const pond = await api.request('POST', '/api/ponds', { name: 'Batch QA pond' });
+  const round = await api.request('POST', '/api/rounds', { pond_id: pond.id, capture_mode: captureMode });
+  return { ...api, db, round, batchPath: `/api/rounds/${round.id}/batch-photo` };
+}
+
+test('offline round capture mode defaults to single and rejects unsupported modes', async (t) => {
+  const db = await seededDb(t);
+  const { request } = testApi(db);
+  await login(request);
+  const pond = await request('POST', '/api/ponds', { name: 'Capture modes pond' });
+  const data = { pond_id: pond.id };
+  assert.equal((await request('POST', '/api/rounds', data)).capture_mode, 'single');
+  assert.equal((await request('POST', '/api/rounds', { ...data, capture_mode: 'batch' })).capture_mode, 'batch');
+  await assert.rejects(request('POST', '/api/rounds', { ...data, capture_mode: 'video' }),
+    { status: 400, message: /Capture mode/ });
+});
+
+test('offline initSchema gives pre-batch rounds the single capture mode on repeated opens', async (t) => {
+  const db = await seededDb(t);
+  const { request } = testApi(db);
+  await login(request);
+  const pond = await request('POST', '/api/ponds', { name: 'Pre-batch pond' });
+  await db.run('ALTER TABLE rounds DROP COLUMN capture_mode');
+  const id = await db.insert('rounds', { pond_id: pond.id, sampled_at: '2025-01-01' });
+
+  await db.initSchema();
+  await db.initSchema();
+  const round = await request('GET', `/api/rounds/${id}`);
+  assert.equal(round.capture_mode, 'single');
+  assert.deepEqual(round.batches, []);
+});
+
+test('offline upload saves shared batch media and appends B2, and deletion keeps the other batch intact', async (t) => {
+  const photoStore = createMemoryPhotoStore();
+  let clockSeconds = now();
+  const processBatchPhoto = async ({ photoPath, annotatedPath, segConf, detConf }) => {
+    assert.ok(await photoStore.readPhotoBlob(photoPath));
+    assert.deepEqual([segConf, detConf], [0.65, 0.25]);
+    await photoStore.savePhoto(annotatedPath, jpegBytes);
+    return {
+      ok: true, annotated: true, fish_count: 500, healthy_count: 0, flagged_count: 0, reasons: [], quality: null,
+      fish: [
+        { index: 2, box: [30, 0, 54, 24], seg_conf: 0.9, cls: 'Red sores', conf: 0.8 },
+        { index: 1, box: [0, 0, 24, 24], seg_conf: 0.95, cls: 'Healthy', conf: 0.96 },
+      ],
+    };
+  };
+  const { request, fetchBlob, round, batchPath } = await batchTestRound(t, {
+    photoStore, processBatchPhoto, clock: () => clockSeconds,
+  });
+  const first = await request('POST', batchPath, batchForm());
+  assert.equal(first.batch.n, 1);
+  assert.deepEqual(first.round.fish.map(({ code }) => code), ['B1-01', 'B1-02']);
+  assert.deepEqual(first.round.fish.map(({ photos }) => photos.map(({ side, batch }) => [
+    side, batch.id, batch.index, batch.status, batch.fish_count,
+  ])), [[['A', first.batch.id, 1, 'Healthy', 2]], [['A', first.batch.id, 2, 'Flagged', 2]]]);
+  assert.deepEqual(first.round.batches.map((b) => [b.id, b.fish_count, b.healthy_count, b.flagged_count]),
+    [[first.batch.id, 2, 1, 1]]);
+  for (const url of [first.batch.raw_url, first.batch.annotated_url]) {
+    assert.deepEqual(new Uint8Array(await (await fetchBlob(url)).arrayBuffer()), jpegBytes);
+  }
+  assert.equal(photoStore.files.size, 2);
+
+  clockSeconds += 1;
+  const second = await request('POST', batchPath, batchForm());
+  assert.notEqual(second.batch.id, first.batch.id);
+  assert.deepEqual(second.round.fish.map(({ code }) => code), ['B1-01', 'B1-02', 'B2-01', 'B2-02']);
+  assert.deepEqual(second.round.batches.map(({ n }) => n), [1, 2]);
+  assert.equal(photoStore.files.size, 4);
+
+  const afterDelete = await request('DELETE', `/api/rounds/${round.id}/batches/${first.batch.id}`);
+  assert.deepEqual(afterDelete.fish.map(({ code }) => code), ['B2-01', 'B2-02']);
+  assert.deepEqual(afterDelete.batches.map(({ id }) => id), [second.batch.id]);
+  assert.equal(photoStore.files.size, 2);
+  await assert.rejects(fetchBlob(first.batch.raw_url), { status: 404 });
+  assert.ok(await fetchBlob(second.batch.annotated_url));
+});
+
+test('offline batch upload rolls back raw and annotated files when vision throws', async (t) => {
+  const photoStore = createMemoryPhotoStore();
+  const processBatchPhoto = async ({ photoPath, annotatedPath }) => {
+    assert.ok(await photoStore.readPhotoBlob(photoPath));
+    await photoStore.savePhoto(annotatedPath, jpegBytes);
+    throw new Error('Batch processing failed after annotation');
+  };
+  const { request, db, round, batchPath } = await batchTestRound(t, { photoStore, processBatchPhoto });
+  await assert.rejects(request('POST', batchPath, batchForm()),
+    { status: 400, message: 'Batch processing failed after annotation' });
+  assert.deepEqual(await db.all('SELECT id FROM fish WHERE round_id = ?', [round.id]), []);
+  assert.deepEqual(await db.all('SELECT id FROM photos'), []);
+  assert.equal(photoStore.files.size, 0);
+});
+
+test('offline batch uploads in the same millisecond keep independent IDs and media', async (t) => {
+  const photoStore = createMemoryPhotoStore();
+  const processBatchPhoto = async ({ annotatedPath }) => {
+    await photoStore.savePhoto(annotatedPath, jpegBytes);
+    return {
+      ok: true, annotated: true, fish_count: 1, healthy_count: 1, flagged_count: 0, reasons: [], quality: null,
+      fish: [{ index: 1, box: [0, 0, 24, 24], seg_conf: 0.95, cls: 'Healthy', conf: 0.96 }],
+    };
+  };
+  const { request, batchPath } = await batchTestRound(t, { photoStore, processBatchPhoto, clock: now });
+
+  const first = await request('POST', batchPath, batchForm());
+  const second = await request('POST', batchPath, batchForm());
+  assert.notEqual(first.batch.id, second.batch.id);
+  assert.deepEqual(second.round.batches.map(({ fish_count }) => fish_count), [1, 1]);
+  assert.equal(photoStore.files.size, 4);
+});
+
+test('offline batch uploads reject single-fish and completed rounds before saving the photo', async (t) => {
+  const photoStore = createMemoryPhotoStore();
+  const processBatchPhoto = () => assert.fail('Rejected uploads must not reach vision');
+  const { request, round, batchPath } = await batchTestRound(t, { photoStore, processBatchPhoto }, 'single');
+  await assert.rejects(request('POST', batchPath, batchForm()), { status: 400, message: /single-fish photos/ });
+  const batch = await request('POST', '/api/rounds', { pond_id: round.pond_id, capture_mode: 'batch' });
+  await request('POST', `/api/rounds/${batch.id}/complete`);
+  await assert.rejects(request('POST', `/api/rounds/${batch.id}/batch-photo`, batchForm()),
+    { status: 400, message: /completed round/ });
+  assert.equal(photoStore.files.size, 0);
+});
+
 test('offline photo upload deletes the raw file and commits no photo when vision throws', async (t) => {
   const db = await seededDb(t);
   const photoStore = createMemoryPhotoStore();
@@ -503,6 +639,10 @@ test('offline operator captures two sides, records verified labels, and exports 
 
   const completed = await request('POST', `/api/rounds/${round.id}/complete`);
   assert.equal(completed.status, 'completed');
+  assert.equal(completed.capture_mode, 'single');
+  assert.deepEqual(completed.batches, []);
+  assert.equal(sideA.photo.batch, null);
+  assert.equal(sideB.photo.batch, null);
   assert.equal(completed.assessment.health.status, refer);
   assert.equal(completed.assessment.summary.avg_weight_g, 200);
   assert.equal(completed.assessment.readiness.status, 'Not Ready');

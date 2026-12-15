@@ -14,7 +14,13 @@ import {
   verifyPassword,
 } from './crypto.js';
 import { createCapacitorSqliteAdapter, OfflineDatabase } from './db.js';
-import { buildPhotoPaths, createCapacitorPhotoStore } from './photoStore.js';
+import { buildBatchPhotoPaths, buildPhotoPaths, createCapacitorPhotoStore } from './photoStore.js';
+import {
+  DEFAULT_SEG_CONF,
+  normalizeBatchResult,
+  STATUS_FLAGGED,
+  STATUS_HEALTHY,
+} from '../lib/batchPostProcess.js';
 import { agreement, errorStats, referRecall } from './rules/evaluation.js';
 import {
   APPROACHING,
@@ -55,6 +61,7 @@ export const OFFLINE_SESSION_TTL_S = 12 * 3600;
 const LEGACY_OFFLINE_USER_KEY = 'aquascan.offlineUserId';
 
 const SIDES = new Set(['A', 'B']);
+const CAPTURE_MODES = new Set(['single', 'batch']);
 const TECH_SIGNS = new Set(['none', 'erosion', 'red_sores', 'other']);
 const HEALTH_LABELS = [NORMAL, WATCH, REFER];
 const READY_LABELS = [NOT_READY, APPROACHING, READY];
@@ -387,6 +394,7 @@ export function createLocalApi({
       quality: res.quality ?? null,
       board: res.board ?? null,
       outline_method: res.outline?.method ?? null,
+      batch: res.batch ?? null,
       url: `/api/photos/${p.id}/raw`,
       annotated_url: p.annotated_path ? `/api/photos/${p.id}/annotated` : null,
     };
@@ -568,6 +576,7 @@ export function createLocalApi({
     const fishRows = await db.all('SELECT * FROM fish WHERE round_id = ? ORDER BY id', [roundId]);
     r.fish = [];
     for (const f of fishRows) r.fish.push(await fishView(f));
+    r.batches = await batchesOf(roundId);
     r.assessment = snap ? parseJsonSafe(snap, null) : await roundAssessment(roundId);
     return r;
   }
@@ -588,8 +597,13 @@ export function createLocalApi({
     if (fishCountN !== null && (!Number.isInteger(fishCountN) || fishCountN < 0)) {
       throw new LocalApiError('Fish count must be a non-negative integer.', 400);
     }
+    const captureMode = data?.capture_mode ?? 'single';
+    if (!CAPTURE_MODES.has(captureMode)) {
+      throw new LocalApiError('Capture mode must be single or batch.', 400);
+    }
     const rid = await db.insert('rounds', {
       pond_id: pondId,
+      capture_mode: captureMode,
       sampled_at: sampledAt,
       days_of_culture: parsedDoc,
       fish_count_n: fishCountN,
@@ -794,6 +808,169 @@ export function createLocalApi({
     const fish = await reprocessFish(fishId);
     const photoRow = await db.one('SELECT * FROM photos WHERE id = ?', [pid]);
     return { photo: photoView(photoRow), fish };
+  }
+
+  // ------------------------------------------------------------------ batch photo mode
+  async function batchPhotoRows(roundId) {
+    const rows = await db.all(
+      'SELECT p.* FROM photos p JOIN fish f ON f.id = p.fish_id WHERE f.round_id = ? AND p.current = 1 ORDER BY p.id',
+      [roundId],
+    );
+    const out = [];
+    for (const p of rows) {
+      const batch = parseJsonSafe(p.result_json, {})?.batch;
+      if (batch) out.push({ p, batch });
+    }
+    return out;
+  }
+
+  /** One entry per batch photo of a round, oldest first, counted from the fish still in it. */
+  async function batchesOf(roundId) {
+    const groups = new Map();
+    for (const { p, batch } of await batchPhotoRows(roundId)) {
+      let g = groups.get(batch.id);
+      if (!g) {
+        g = {
+          id: batch.id,
+          n: batch.n,
+          raw_url: `/api/photos/${p.id}/raw`,
+          annotated_url: p.annotated_path ? `/api/photos/${p.id}/annotated` : null,
+          fish_count: 0,
+          healthy_count: 0,
+          flagged_count: 0,
+          reasons: parseJsonSafe(p.result_json, {})?.reasons || [],
+        };
+        groups.set(batch.id, g);
+      }
+      g.fish_count += 1;
+      if (batch.status === STATUS_HEALTHY) g.healthy_count += 1;
+      if (batch.status === STATUS_FLAGGED) g.flagged_count += 1;
+    }
+    return [...groups.values()].sort((a, b) => a.n - b.n);
+  }
+
+  /** Per-fish photo result in the single-photo shape, so merging, status and the assessment work unchanged. */
+  function batchFishResult(result, f, batch) {
+    const top = f.cls ? { cls: f.cls, conf: f.conf } : null;
+    return {
+      ok: true,
+      reasons: result.reasons,
+      quality: result.quality,
+      board: null,
+      outline: null,
+      detections: top ? [{ ...top, box: f.box }] : [],
+      top,
+      length_cm: null,
+      area_cm2: null,
+      annotated: result.annotated,
+      batch: { ...batch, index: f.index, box: f.box, seg_conf: f.seg_conf, status: f.status, fish_count: result.fish_count },
+    };
+  }
+
+  /** Remove stored batch photos, but only inside this round's own folder (rows can come from a restored backup). */
+  async function removePhotoFiles(roundId, ...paths) {
+    if (typeof photoStore.deletePhoto !== 'function') return;
+    const prefix = `uploads/round_${roundId}/`;
+    for (const p of paths) {
+      if (typeof p === 'string' && p.startsWith(prefix) && !p.includes('..')) await photoStore.deletePhoto(p);
+    }
+  }
+
+  async function uploadBatchPhoto(roundId, formDataOrFile) {
+    const r = await roundRow(roundId);
+    if (r.status !== 'draft') throw new LocalApiError('A completed round cannot be edited.', 400);
+    if (r.capture_mode !== 'batch') throw new LocalApiError('This round takes single-fish photos.', 400);
+
+    const file = typeof formDataOrFile?.get === 'function' ? formDataOrFile.get('file') : formDataOrFile;
+    if (!file) throw new LocalApiError('Photo file is required.', 400);
+    if (typeof file.size === 'number' && file.size > MAX_PHOTO_BYTES) {
+      throw new LocalApiError('Photo is larger than 20 MB.', 413);
+    }
+
+    const t = await getThresholds();
+    // Batch id = upload time in ms, bumped until unique, so two uploads in the same ms never share id or files.
+    const taken = new Set((await batchesOf(roundId)).map((b) => String(b.id)));
+    let stamp = Math.floor(now() * 1000);
+    while (taken.has(String(stamp))) stamp += 1;
+    const { rawPath, annotatedPath } = buildBatchPhotoPaths(r.id, stamp);
+    await photoStore.savePhoto(rawPath, file);
+
+    const fishIds = [];
+    let result;
+    let batch;
+    try {
+      try {
+        result = normalizeBatchResult(await vision.processBatchPhoto({
+          photoPath: rawPath,
+          annotatedPath,
+          segConf: DEFAULT_SEG_CONF,
+          detConf: t.det_conf,
+        }));
+      } catch (err) {
+        throw new LocalApiError(err?.message || 'On-device batch processing failed.', 400);
+      }
+      const prior = await batchesOf(roundId);
+      batch = { id: String(stamp), n: prior.reduce((m, b) => Math.max(m, Number(b.n) || 0), 0) + 1 };
+      for (const f of result.fish) {
+        const fid = await db.insert('fish', {
+          round_id: roundId,
+          code: `B${batch.n}-${String(f.index).padStart(2, '0')}`,
+          source: 'real',
+          status: UNSCREENED,
+        });
+        fishIds.push(fid);
+        await db.insert('photos', {
+          fish_id: fid,
+          side: 'A',
+          path: rawPath,
+          annotated_path: result.annotated ? annotatedPath : null,
+          ok: 1,
+          current: 1,
+          result_json: JSON.stringify(batchFishResult(result, f, batch)),
+        });
+        await reprocessFish(fid);
+      }
+    } catch (err) {
+      for (const fid of fishIds) {
+        try {
+          await db.run('DELETE FROM fish WHERE id = ?', [fid]);
+        } catch {
+          // Best-effort rollback of the fish inserted for this batch.
+        }
+      }
+      await removePhotoFiles(roundId, rawPath, annotatedPath);
+      throw err;
+    }
+    if (fishIds.length === 0) await removePhotoFiles(roundId, rawPath, annotatedPath); // nothing refers to the photo
+
+    const view = (await batchesOf(roundId)).find((b) => b.id === batch.id) || null;
+    return {
+      batch: {
+        id: batch.id,
+        n: batch.n,
+        fish_count: result.fish_count,
+        healthy_count: result.healthy_count,
+        flagged_count: result.flagged_count,
+        fish: result.fish,
+        reasons: result.reasons,
+        quality: result.quality,
+        annotated_url: view?.annotated_url ?? null,
+        raw_url: view?.raw_url ?? null,
+      },
+      round: await getRound(roundId),
+    };
+  }
+
+  async function deleteBatch(roundId, batchId) {
+    const r = await roundRow(roundId);
+    if (r.status !== 'draft') throw new LocalApiError('A completed round cannot be edited.', 400);
+    const rows = (await batchPhotoRows(roundId)).filter(({ batch }) => batch.id === String(batchId));
+    if (!rows.length) throw new LocalApiError('Batch photo not found', 404);
+    for (const { p } of rows) {
+      await db.run('DELETE FROM fish WHERE id = ?', [p.fish_id]);
+    }
+    await removePhotoFiles(roundId, rows[0].p.path, rows[0].p.annotated_path);
+    return getRound(roundId);
   }
 
   async function getPhotoBlob(photoId, kind) {
@@ -1235,6 +1412,16 @@ export function createLocalApi({
     if (match && m === 'POST') {
       await requireAuth();
       return uploadPhoto(parseIntId(match[1]), match[2], body);
+    }
+    match = pathname.match(/^\/api\/rounds\/(\d+)\/batch-photo$/);
+    if (match && m === 'POST') {
+      await requireAuth();
+      return uploadBatchPhoto(parseIntId(match[1]), body);
+    }
+    match = pathname.match(/^\/api\/rounds\/(\d+)\/batches\/(\d+)$/);
+    if (match && m === 'DELETE') {
+      await requireAuth();
+      return deleteBatch(parseIntId(match[1]), match[2]);
     }
     match = pathname.match(/^\/api\/fish\/(\d+)\/review$/);
     if (match && m === 'POST') {

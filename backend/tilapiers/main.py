@@ -22,7 +22,7 @@ from .services import Services
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
 
-def create_app(settings=None, screener=None):
+def create_app(settings=None, screener=None, segmenter=None):
     settings = settings or Settings.from_env()
 
     @asynccontextmanager
@@ -32,7 +32,7 @@ def create_app(settings=None, screener=None):
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         settings.uploads_dir.mkdir(parents=True, exist_ok=True)
         db = Database(settings.db_path)
-        services = Services(db, settings, screener or Screener(settings.yolo_weights))
+        services = Services(db, settings, screener or Screener(settings.yolo_weights), segmenter)
         from .seed import seed_base
 
         seed_base(services, demo=settings.demo)

@@ -22,6 +22,8 @@ from .rules.thresholds import FRACTIONS, GROUPS, LABELS, MIN_INT, POSITIVE, Thre
 from .vision import pipeline, quality
 
 SIDES = ("A", "B")
+CAPTURE_MODES = ("single", "batch")
+BATCH_SEG_CONF = 0.65
 TECH_SIGNS = ("none", "erosion", "red_sores", "other")
 HEALTH_LABELS = [health.NORMAL, health.WATCH, health.REFER]
 READY_LABELS = [harvest.NOT_READY, harvest.APPROACHING, harvest.READY]
@@ -52,10 +54,11 @@ def _first(*values):
 
 
 class Services:
-    def __init__(self, db, settings, screener):
+    def __init__(self, db, settings, screener, segmenter=None):
         self.db = db
         self.settings = settings
         self.screener = screener
+        self._segmenter = segmenter
         settings.uploads_dir.mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------------ cutoffs
@@ -188,6 +191,10 @@ class Services:
     # ------------------------------------------------------------------ rounds
     def create_round(self, pond_id, data, user, source="real"):
         pond = self.get_pond(pond_id)
+        capture_mode = data.get("capture_mode")
+        capture_mode = "single" if capture_mode is None else capture_mode
+        if capture_mode not in CAPTURE_MODES:
+            raise Invalid("Capture mode must be single or batch.")
         sampled_at = data.get("sampled_at") or _today()
         doc = data.get("days_of_culture")
         if doc in (None, "") and pond.get("stocked_at"):
@@ -198,7 +205,7 @@ class Services:
             "fish_count_n": data.get("fish_count_n") or pond.get("stocked_count"),
             "board_mode": 0,  # no sampling board: every photo is screened directly
             "capture_condition": data.get("capture_condition"), "notes": data.get("notes"),
-            "created_by": user, "source": source})
+            "capture_mode": capture_mode, "created_by": user, "source": source})
         return self.get_round(rid)
 
     def _round_row(self, round_id):
@@ -214,6 +221,7 @@ class Services:
         snap = r.pop("snapshot_json")
         fish = self.db.all("SELECT * FROM fish WHERE round_id = ? ORDER BY id", (round_id,))
         r["fish"] = [self._fish_view(f) for f in fish]
+        r["batches"] = self._batches(round_id)
         r["assessment"] = json.loads(snap) if snap else self.round_assessment(round_id)
         return r
 
@@ -314,6 +322,7 @@ class Services:
         return {"id": p["id"], "side": p["side"], "ok": bool(p["ok"]), "reasons": res.get("reasons", []),
                 "top": res.get("top"), "length_cm": res.get("length_cm"), "quality": res.get("quality"),
                 "board": res.get("board"), "outline_method": (res.get("outline") or {}).get("method"),
+                "batch": res.get("batch"),
                 "url": f"/api/photos/{p['id']}/raw",
                 "annotated_url": f"/api/photos/{p['id']}/annotated" if p.get("annotated_path") else None}
 
@@ -349,6 +358,124 @@ class Services:
         fish = self.reprocess_fish(fish_id)
         photo = self._photo_view(self.db.one("SELECT * FROM photos WHERE id = ?", (pid,)))
         return {"photo": photo, "fish": fish}
+
+    # ------------------------------------------------------------------ batch photo mode
+    @property
+    def segmenter(self):
+        """The batch segmenter, loaded on the first batch photo so single-fish use never pays for it."""
+        if self._segmenter is None:
+            from .vision.segmentation import Segmenter
+
+            self._segmenter = Segmenter(self.settings.seg_weights)
+        return self._segmenter
+
+    def _batch_photo_rows(self, round_id):
+        rows = self.db.all("SELECT p.* FROM photos p JOIN fish f ON f.id = p.fish_id "
+                           "WHERE f.round_id = ? AND p.current = 1 ORDER BY p.id", (round_id,))
+        out = []
+        for p in rows:
+            batch = json.loads(p.get("result_json") or "{}").get("batch")
+            if batch:
+                out.append((p, batch))
+        return out
+
+    def _batches(self, round_id):
+        """One entry per batch photo of a round, oldest first, counted from the fish still in it."""
+        groups = {}
+        for p, b in self._batch_photo_rows(round_id):
+            g = groups.setdefault(b["id"], {"id": b["id"], "n": b["n"], "raw_url": f"/api/photos/{p['id']}/raw",
+                                             "annotated_url": f"/api/photos/{p['id']}/annotated"
+                                             if p.get("annotated_path") else None,
+                                             "fish_count": 0, "healthy_count": 0, "flagged_count": 0,
+                                             "reasons": json.loads(p["result_json"]).get("reasons", [])})
+            g["fish_count"] += 1
+            g["healthy_count"] += b.get("status") == pipeline.STATUS_HEALTHY
+            g["flagged_count"] += b.get("status") == pipeline.STATUS_FLAGGED
+        return sorted(groups.values(), key=lambda g: g["n"])
+
+    @staticmethod
+    def _batch_fish_result(result, f, batch):
+        """Per-fish photo result in the single-photo shape, so merging, status and the assessment work unchanged."""
+        top = {"cls": f["cls"], "conf": f["conf"]} if f["cls"] else None
+        return {"ok": True, "reasons": result["reasons"], "quality": result["quality"], "board": None,
+                "outline": None, "detections": [{**top, "box": f["box"]}] if top else [], "top": top,
+                "length_cm": None, "area_cm2": None, "annotated": result["annotated"],
+                "batch": {**batch, "index": f["index"], "box": f["box"], "seg_conf": f["seg_conf"],
+                          "status": f["status"], "fish_count": result["fish_count"]}}
+
+    def _unlink_upload(self, path, round_id):
+        """Remove a stored photo, but only inside this round's own folder (paths can come from a restored backup)."""
+        if not path:
+            return
+        p = Path(path).resolve()
+        if p.is_relative_to((self.settings.uploads_dir / f"round_{round_id}").resolve()):
+            p.unlink(missing_ok=True)
+
+    def _drop_fish(self, fish_id):
+        self.db.run("DELETE FROM fish WHERE id = ?", (fish_id,))
+
+    def upload_batch_photo(self, round_id, data):
+        """Batch photo: every tilapia found becomes a fish of this round (code B<n>-<index>)."""
+        r = self._round_row(round_id)
+        if r["status"] != "draft":
+            raise Invalid("A completed round cannot be edited.")
+        if r.get("capture_mode") != "batch":
+            raise Invalid("This round takes single-fish photos.")
+        try:
+            img = quality.load(data)
+        except Exception as exc:
+            raise Invalid("That file is not a readable photo.") from exc
+        # Batch id = upload time in ms, bumped until unique, so two uploads in the same ms never share id or files.
+        taken = {b["id"] for b in self._batches(round_id)}
+        d = self._round_dir(round_id)
+        stamp = int(time.time() * 1000)
+        while str(stamp) in taken or (d / f"batch_{stamp}.jpg").exists():
+            stamp += 1
+        raw = d / f"batch_{stamp}.jpg"
+        ann = d / f"batch_{stamp}_annotated.jpg"
+        cv2.imwrite(str(raw), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        fids = []
+        try:
+            result = pipeline.process_batch_photo(img, self.thresholds(), self.segmenter, self.screener, ann,
+                                                  seg_conf=BATCH_SEG_CONF)
+            batch = {"id": str(stamp), "n": max((b["n"] for b in self._batches(round_id)), default=0) + 1}
+            for f in result["fish"]:
+                fid = self.db.insert("fish", {"round_id": round_id, "code": f"B{batch['n']}-{f['index']:02d}",
+                                              "source": "real", "status": health.UNSCREENED})
+                fids.append(fid)
+                self.db.insert("photos", {"fish_id": fid, "side": "A", "path": str(raw),
+                                          "annotated_path": str(ann) if result["annotated"] else None,
+                                          "ok": 1, "result_json": json.dumps(self._batch_fish_result(result, f, batch))})
+                self.reprocess_fish(fid)
+        except Exception:
+            for fid in fids:
+                self._drop_fish(fid)
+            self._unlink_upload(raw, round_id)
+            self._unlink_upload(ann, round_id)
+            raise
+        if not fids:  # nothing refers to the photo: do not keep it
+            self._unlink_upload(raw, round_id)
+            self._unlink_upload(ann, round_id)
+        summary = {k: result[k] for k in ("fish_count", "healthy_count", "flagged_count", "fish", "reasons",
+                                          "quality")}
+        view = next((b for b in self._batches(round_id) if b["id"] == batch["id"]), None)
+        return {"batch": {**summary, "id": batch["id"], "n": batch["n"],
+                          "annotated_url": view["annotated_url"] if view else None,
+                          "raw_url": view["raw_url"] if view else None},
+                "round": self.get_round(round_id)}
+
+    def delete_batch(self, round_id, batch_id):
+        r = self._round_row(round_id)
+        if r["status"] != "draft":
+            raise Invalid("A completed round cannot be edited.")
+        rows = [(p, b) for p, b in self._batch_photo_rows(round_id) if b["id"] == str(batch_id)]
+        if not rows:
+            raise NotFound("Batch photo not found")
+        for p, _ in rows:
+            self._drop_fish(p["fish_id"])
+        self._unlink_upload(rows[0][0]["path"], round_id)
+        self._unlink_upload(rows[0][0]["annotated_path"], round_id)
+        return self.get_round(round_id)
 
     def reprocess_fish(self, fish_id):
         """Merge the stored photo results of a fish and derive its status."""

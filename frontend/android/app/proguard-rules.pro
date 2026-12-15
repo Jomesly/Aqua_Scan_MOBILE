@@ -27,7 +27,8 @@
 # ---------------------------------------------------------------------------
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,Exceptions
 
-# App: MainActivity and the AquaVisionPlugin (OpenCV + ONNX on-device vision)
+# App: MainActivity and the AquaVisionPlugin (OpenCV + ONNX on-device vision), including
+# batch mode: OnnxBatchSegmenter, BatchPipeline, ModelAssetCache (all under com.aquascan.mobile.vision)
 -keep class com.aquascan.mobile.** { *; }
 
 # Capacitor bridge and plugins (methods are looked up by name via @PluginMethod)

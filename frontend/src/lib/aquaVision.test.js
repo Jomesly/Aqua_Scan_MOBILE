@@ -15,6 +15,25 @@ const paddedPaths = {
   annotatedPath: `\t${paths.annotatedPath}  `,
 };
 
+test('batch photo processing rejects a web caller', async () => {
+  const vision = createAquaVision({ isNative: () => false, plugin: {} });
+  await assert.rejects(vision.processBatchPhoto(paths), AquaVisionUnavailableError);
+});
+
+test('batch photo processing dispatches normalized options on native and returns the plugin result', async () => {
+  const result = { ok: true, fish_count: 0, fish: [] };
+  const vision = createAquaVision({
+    isNative: () => true,
+    plugin: {
+      async processBatchPhoto(options) {
+        assert.deepEqual(options, { ...paths, segConf: 0.8, detConf: 0.25 });
+        return result;
+      },
+    },
+  });
+  assert.equal(await vision.processBatchPhoto({ ...paddedPaths, segConf: '0.8' }), result);
+});
+
 test('normalizeProcessPhotoOptions trims paths and supplies defaults', () => {
   assert.deepEqual(normalizeProcessPhotoOptions(paddedPaths), {
     ...paths,

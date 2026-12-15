@@ -10,6 +10,7 @@ import {
 import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { ClassBadge, DemoTag, HealthBadge } from '../components/Status';
 import { RoundAssessment } from '../components/Assessment';
+import BatchCapture from '../components/BatchCapture';
 import { api, useResource } from '../lib/api';
 import { fishCamera } from '../lib/camera';
 import { fmtDate, fmtNum, SIGNS_LABEL } from '../lib/format';
@@ -246,6 +247,7 @@ function Capture({ round, reload, setRound }) {
     navigate(`/ponds/${round.pond_id}`);
   };
   const okCount = round.fish.filter((f) => f.photos.some((p) => p.ok)).length;
+  const batchMode = round.capture_mode === 'batch';
 
   return (
     <div className="stack capture">
@@ -259,24 +261,30 @@ function Capture({ round, reload, setRound }) {
       <p className="steps-compact">Step 2 of 3 · Photograph and weigh</p>
       <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
 
-      <Disclosure summary="Photo tips" defaultOpen={round.fish.length === 0}>
-        <p className="small">For each fish: photograph <strong>Side A</strong> and <strong>Side B</strong>, filling most of the frame with the
-          whole fish. Each photo is screened for visible skin defects (skin erosion, red sores). Weight, length and K come from the scale
-          weight and ruler length you enter under Manual measurements.</p>
-      </Disclosure>
+      {batchMode ? (
+        <BatchCapture round={round} onRound={setRound} onAnnounce={setAnnouncement} />
+      ) : (
+        <>
+          <Disclosure summary="Photo tips" defaultOpen={round.fish.length === 0}>
+            <p className="small">For each fish: photograph <strong>Side A</strong> and <strong>Side B</strong>, filling most of the frame with the
+              whole fish. Each photo is screened for visible skin defects (skin erosion, red sores). Weight, length and K come from the scale
+              weight and ruler length you enter under Manual measurements.</p>
+          </Disclosure>
 
-      {round.fish.length === 0 && <p className="muted">No fish yet. Add the first sampled fish.</p>}
-      <div className="fish-list">
-        {round.fish.map((f) => (
-          <FishCapture key={f.id} fish={f} onChange={replaceFish} onDelete={() => removeFish(f)}
-            onAnnounce={setAnnouncement} />
-        ))}
-      </div>
+          {round.fish.length === 0 && <p className="muted">No fish yet. Add the first sampled fish.</p>}
+          <div className="fish-list">
+            {round.fish.map((f) => (
+              <FishCapture key={f.id} fish={f} onChange={replaceFish} onDelete={() => removeFish(f)}
+                onAnnounce={setAnnouncement} />
+            ))}
+          </div>
+        </>
+      )}
       <Disclosure summary="Live preview of the round statuses">
         <RoundAssessment a={round.assessment} live />
       </Disclosure>
       <div className="sticky-actions capture-bar">
-        <Button className="primary" icon={Plus} busy={busy === 'add'} onClick={addFish}>Add fish</Button>
+        {batchMode ? null : <Button className="primary" icon={Plus} busy={busy === 'add'} onClick={addFish}>Add fish</Button>}
         <Button icon={CheckCheck} busy={busy === 'done'} onClick={complete} disabled={!round.fish.length}>
           <span>Finish<span className="hide-xs"> round</span></span> <span className="count">{okCount}/{round.fish.length}</span>
         </Button>

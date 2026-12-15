@@ -59,6 +59,7 @@ class Settings:
     yolo_weights: Path | None
     secret_key: str
     benchmarks_dir: Path = MODELS_DIR / "benchmarks"
+    seg_weights: Path | None = MODELS_DIR / "yolo11s_batch_seg.pt"
     cors_origins: tuple[str, ...] = DEFAULT_CORS_ORIGINS
 
     @classmethod
@@ -72,6 +73,7 @@ class Settings:
             frontend_dist=REPO_DIR / "frontend" / "dist",
             demo=_bool("TILAPIERS_DEMO"),
             yolo_weights=_path(os.environ.get("TILAPIERS_YOLO_WEIGHTS")) or MODELS_DIR / "yolov8s_best.pt",
+            seg_weights=_path(os.environ.get("TILAPIERS_SEG_WEIGHTS")) or MODELS_DIR / "yolo11s_batch_seg.pt",
             # A random key means sessions end when the server restarts; set one in .env to keep them.
             secret_key=os.environ.get("TILAPIERS_SECRET_KEY") or secrets.token_hex(32),
             cors_origins=_cors_origins(os.environ.get("TILAPIERS_CORS_ORIGINS")),

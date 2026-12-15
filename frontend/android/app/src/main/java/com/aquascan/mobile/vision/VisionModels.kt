@@ -39,6 +39,28 @@ internal object VisionConstants {
     )
     val DEFAULT_COLOR = Scalar(200.0, 200.0, 200.0)
 
+    // Batch photo mode: YOLO11s-seg fish segmentation (scripts/export_seg_onnx.py is the reference decoder).
+    const val SEG_MODEL_NAME = "yolo11s_batch_seg"
+    const val SEG_MODEL_ASSET_PATH = "models/yolo11s_batch_seg.onnx"
+    const val DEFAULT_SEG_CONF = 0.65
+    const val SEG_NMS_IOU = 0.45
+    const val SEG_PRE_NMS_MAX = 300
+    const val SEG_NUM_COEFFS = 32
+    const val SEG_PAD_VALUE = 114.0
+    const val MAX_BATCH_FISH = 50
+    const val CROP_PAD = 0.06
+    const val BLUR_KSIZE = 31
+    const val MIN_CROP_PX = 16
+
+    const val STATUS_HEALTHY = "Healthy"
+    const val STATUS_FLAGGED = "Flagged"
+    const val STATUS_NOT_SCREENED = "Not screened"
+    val STATUS_COLORS: Map<String, Scalar> = mapOf(
+        STATUS_HEALTHY to Scalar(80.0, 160.0, 40.0),
+        STATUS_FLAGGED to Scalar(30.0, 30.0, 200.0),
+        STATUS_NOT_SCREENED to Scalar(150.0, 150.0, 150.0),
+    )
+
     fun roundTo(value: Double, decimals: Int): Double {
         val factor = 10.0.pow(decimals)
         return round(value * factor) / factor
@@ -119,5 +141,59 @@ internal data class PipelineResult(
         put("length_cm", JSONObject.NULL)
         put("area_cm2", JSONObject.NULL)
         put("annotated", annotated)
+    }
+}
+
+/** One fish found by the batch segmenter. [cropMask] is CV_8U 0/255 at [cropRect] size and owned by [SegOutput]. */
+internal class SegFish(
+    val box: DoubleArray, // [x1, y1, x2, y2] in photo coordinates
+    val segConf: Double,
+    val cropRect: org.opencv.core.Rect,
+    val cropMask: org.opencv.core.Mat,
+)
+
+/** Segmenter output; [close] releases every crop mask. [foundBeforeCap] counts boxes after NMS, before the 50 cap. */
+internal class SegOutput(val fish: List<SegFish>, val foundBeforeCap: Int) : java.io.Closeable {
+    override fun close() {
+        for (f in fish) f.cropMask.release()
+    }
+}
+
+internal data class BatchFish(
+    val index: Int,
+    val box: DoubleArray,
+    val segConf: Double,
+    val cls: String?,
+    val conf: Double?,
+    val status: String,
+) {
+    fun toJSObject(): JSObject = JSObject().apply {
+        put("index", index)
+        put("box", JSArray(box.toList()))
+        put("seg_conf", segConf)
+        put("cls", cls ?: JSONObject.NULL)
+        put("conf", conf ?: JSONObject.NULL)
+        put("status", status)
+    }
+}
+
+internal data class BatchResult(
+    val ok: Boolean,
+    val reasons: List<String>,
+    val quality: QualityResult? = null,
+    val fish: List<BatchFish> = emptyList(),
+    val annotated: Boolean = false,
+) {
+    fun toJSObject(): JSObject = JSObject().apply {
+        put("ok", ok)
+        put("fish_count", fish.size)
+        put("healthy_count", fish.count { it.status == VisionConstants.STATUS_HEALTHY })
+        put("flagged_count", fish.count { it.status == VisionConstants.STATUS_FLAGGED })
+        val arr = JSArray()
+        for (f in fish) arr.put(f.toJSObject())
+        put("fish", arr)
+        put("annotated", annotated)
+        put("reasons", JSArray(reasons))
+        put("quality", quality?.toJSObject() ?: JSONObject.NULL)
     }
 }

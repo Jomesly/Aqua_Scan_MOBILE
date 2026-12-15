@@ -1921,3 +1921,19 @@ td.wrap-cell { white-space: normal; min-width: 220px; }
 .update-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 18px; }
 .update-actions .btn { min-height: 44px; }
 @media (max-width: 639.98px) { .update-actions .btn { flex: 1 1 auto; justify-content: center; } }
+
+/* ------------------------------------------------------------------ batch photo mode */
+.capture-mode .segmented label { min-height: 44px; }
+.batch-capture { display: grid; gap: var(--space-3); }
+.batch-take { min-height: 56px; width: 100%; justify-content: center; font-size: 1rem; position: relative; cursor: pointer; }
+.batch-take.is-busy { opacity: 0.7; pointer-events: none; }
+.batch-take:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.batch-result { display: grid; gap: var(--space-3); min-width: 0; }
+.batch-answer { font-weight: 650; font-size: 1.0625rem; overflow-wrap: anywhere; margin: 0; }
+.batch-answer.lg { font-size: 1.375rem; letter-spacing: -0.01em; }
+.batch-photo { display: block; width: 100%; height: auto; max-width: 100%; border-radius: 10px; box-shadow: var(--hairline); }
+.batch-list summary { min-height: 44px; }
+.batch-fish { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.batch-fish li { display: flex; align-items: center; gap: var(--space-3); min-height: 44px; padding: 0 var(--space-2);
+  border-radius: 8px; background: var(--surface-2); min-width: 0; flex-wrap: wrap; }
+.batch-num { font-family: var(--font-mono); font-weight: 650; min-width: 2.5ch; }
