@@ -265,14 +265,20 @@ internal class OnnxBatchSegmenter(private val context: Context) : Closeable {
             for (i in 0 until plane) logits[i] += c * protos[base + i]
         }
 
-        val logitMat = Mat(protoH, protoW, CvType.CV_32F)
-        val affine = Mat(2, 3, CvType.CV_64F)
+        // Every Mat starts empty before the try and is sized inside it, so a failed allocation still
+        // releases the ones already created.
+        val logitMat = Mat()
+        val affine = Mat()
         val sampled = Mat()
         val binary = Mat()
         val mask8 = Mat()
-        val keep = Mat.zeros(rect.height, rect.width, CvType.CV_8U)
+        val keep = Mat()
         val out = Mat()
         try {
+            logitMat.create(protoH, protoW, CvType.CV_32F)
+            affine.create(2, 3, CvType.CV_64F)
+            keep.create(rect.height, rect.width, CvType.CV_8U)
+            keep.setTo(Scalar(0.0))
             logitMat.put(0, 0, logits)
             val toProto = protoW.toDouble() / VisionConstants.IMGSZ
             val s = lb.gain * toProto

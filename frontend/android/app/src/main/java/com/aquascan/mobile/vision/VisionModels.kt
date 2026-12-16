@@ -49,17 +49,14 @@ internal object VisionConstants {
     const val SEG_PAD_VALUE = 114.0
     const val MAX_BATCH_FISH = 50
     const val CROP_PAD = 0.06
-    const val BLUR_KSIZE = 31
-    const val MIN_CROP_PX = 16
 
-    const val STATUS_HEALTHY = "Healthy"
-    const val STATUS_FLAGGED = "Flagged"
-    const val STATUS_NOT_SCREENED = "Not screened"
-    val STATUS_COLORS: Map<String, Scalar> = mapOf(
-        STATUS_HEALTHY to Scalar(80.0, 160.0, 40.0),
-        STATUS_FLAGGED to Scalar(30.0, 30.0, 200.0),
-        STATUS_NOT_SCREENED to Scalar(150.0, 150.0, 150.0),
-    )
+    // Batch mode identifies and counts tilapia only; lesion screening stays in single-fish mode.
+    const val BATCH_CLASS = "Tilapia"
+    const val STATUS_COUNTED = "Counted"
+    val OUTLINE_COLOR = Scalar(208.0, 224.0, 64.0) // BGR aqua (#40E0D0), matches pipeline.py
+    val OUTLINE_SHADOW = Scalar(40.0, 40.0, 40.0)
+    val TAG_COLOR = Scalar(128.0, 128.0, 0.0) // BGR deep teal (#008080) behind white numbers
+    const val TAG_FONT_SCALE = 0.8
 
     fun roundTo(value: Double, decimals: Int): Double {
         val factor = 10.0.pow(decimals)
@@ -187,8 +184,6 @@ internal data class BatchResult(
     fun toJSObject(): JSObject = JSObject().apply {
         put("ok", ok)
         put("fish_count", fish.size)
-        put("healthy_count", fish.count { it.status == VisionConstants.STATUS_HEALTHY })
-        put("flagged_count", fish.count { it.status == VisionConstants.STATUS_FLAGGED })
         val arr = JSArray()
         for (f in fish) arr.put(f.toJSObject())
         put("fish", arr)

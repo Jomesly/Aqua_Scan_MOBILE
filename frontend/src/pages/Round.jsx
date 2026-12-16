@@ -10,7 +10,8 @@ import {
 import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { ClassBadge, DemoTag, HealthBadge } from '../components/Status';
 import { RoundAssessment } from '../components/Assessment';
-import BatchCapture from '../components/BatchCapture';
+import BatchCapture, { BatchResults } from '../components/BatchCapture';
+import { BATCH_SCREENING_NOTE, formatBatchAnswer } from '../lib/batchPostProcess';
 import { api, useResource } from '../lib/api';
 import { fishCamera } from '../lib/camera';
 import { fmtDate, fmtNum, SIGNS_LABEL } from '../lib/format';
@@ -230,9 +231,11 @@ function Capture({ round, reload, setRound }) {
   };
   const complete = async () => {
     const missing = round.fish.filter((f) => !f.photos.some((p) => p.ok)).length;
-    const msg = missing
-      ? `${missing} fish have no accepted photo and will count as not screened. Complete the round anyway?`
-      : 'Complete this round? The statuses will be saved and the round can no longer be edited.';
+    const msg = round.capture_mode === 'batch'
+      ? `Complete this round? The count of ${formatBatchAnswer({ fish_count: round.fish.length })} will be saved and the round can no longer be edited.`
+      : missing
+        ? `${missing} fish have no accepted photo and will count as not screened. Complete the round anyway?`
+        : 'Complete this round? The statuses will be saved and the round can no longer be edited.';
     if (!window.confirm(msg)) return;
     setBusy('done');
     try {
@@ -280,9 +283,16 @@ function Capture({ round, reload, setRound }) {
           </div>
         </>
       )}
-      <Disclosure summary="Live preview of the round statuses">
-        <RoundAssessment a={round.assessment} live />
-      </Disclosure>
+      {batchMode ? (
+        <section className="card batch-summary" aria-label="Round tilapia count">
+          <p className="batch-answer">Round total: {formatBatchAnswer({ fish_count: round.fish.length })}</p>
+          <p className="small muted">{BATCH_SCREENING_NOTE}</p>
+        </section>
+      ) : (
+        <Disclosure summary="Live preview of the round statuses">
+          <RoundAssessment a={round.assessment} live />
+        </Disclosure>
+      )}
       <div className="sticky-actions capture-bar">
         {batchMode ? null : <Button className="primary" icon={Plus} busy={busy === 'add'} onClick={addFish}>Add fish</Button>}
         <Button icon={CheckCheck} busy={busy === 'done'} onClick={complete} disabled={!round.fish.length}>
@@ -418,6 +428,14 @@ function FishRow({ f, reload }) {
 }
 
 function Results({ round, reload }) {
+  if (round.capture_mode === 'batch') {
+    // Count-only round: tilapia count and photos, no health verdict (v1.1.0 batch rounds included).
+    return (
+      <div className="stack">
+        <BatchResults round={round} />
+      </div>
+    );
+  }
   return (
     <div className="stack">
       <RoundAssessment a={round.assessment} />
@@ -461,7 +479,8 @@ export default function Round() {
             {round.source === 'demo' && <DemoTag />}
           </span>
           <h1>{round.pond_name}, {fmtDate(round.sampled_at)}</h1>
-          <p>Day {fmtNum(round.days_of_culture, 0)} of culture · {round.fish.length} fish
+          <p>Day {fmtNum(round.days_of_culture, 0)} of culture · {round.capture_mode === 'batch'
+            ? `Batch photo · ${formatBatchAnswer({ fish_count: round.fish.length })}` : `${round.fish.length} fish`}
             {round.capture_condition ? ` · ${round.capture_condition}` : ''}{round.created_by ? ` · by ${round.created_by}` : ''}</p>
         </div>
         {!editing && (

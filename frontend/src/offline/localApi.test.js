@@ -427,6 +427,23 @@ async function batchTestRound(t, options, captureMode = 'batch') {
   return { ...api, db, round, batchPath: `/api/rounds/${round.id}/batch-photo` };
 }
 
+function assertCountOnly(assessment, count) {
+  assert.equal(assessment.health.status, 'Count only');
+  const { n_fish, n_screened, tilapia_count, status_counts } = assessment.summary;
+  assert.deepEqual([n_fish, n_screened, tilapia_count], [count, 0, count]);
+  assert.deepEqual(status_counts, { Counted: count });
+}
+
+async function assertBatchCsv(fetchBlob, roundId, expectedRows) {
+  const csv = await fetchBlob(`/api/export/fish.csv?round_id=${roundId}`);
+  const [header, ...rows] = (await csv.text()).trimEnd().split('\r\n');
+  const columns = header.split(',');
+  assert.deepEqual(rows.map((row) => {
+    const cells = row.split(',');
+    return ['capture_mode', 'cls', 'conf', 'status'].map((column) => cells[columns.indexOf(column)]);
+  }), expectedRows);
+}
+
 test('offline round capture mode defaults to single and rejects unsupported modes', async (t) => {
   const db = await seededDb(t);
   const { request } = testApi(db);
@@ -457,29 +474,36 @@ test('offline initSchema gives pre-batch rounds the single capture mode on repea
 test('offline upload saves shared batch media and appends B2, and deletion keeps the other batch intact', async (t) => {
   const photoStore = createMemoryPhotoStore();
   let clockSeconds = now();
-  const processBatchPhoto = async ({ photoPath, annotatedPath, segConf, detConf }) => {
+  const processBatchPhoto = async (options) => {
+    const { photoPath, annotatedPath } = options;
     assert.ok(await photoStore.readPhotoBlob(photoPath));
-    assert.deepEqual([segConf, detConf], [0.65, 0.25]);
+    assert.deepEqual(options, { photoPath, annotatedPath, segConf: 0.65 });
     await photoStore.savePhoto(annotatedPath, jpegBytes);
     return {
-      ok: true, annotated: true, fish_count: 500, healthy_count: 0, flagged_count: 0, reasons: [], quality: null,
+      ok: true, annotated: true, fish_count: 500, reasons: [], quality: null,
       fish: [
-        { index: 2, box: [30, 0, 54, 24], seg_conf: 0.9, cls: 'Red sores', conf: 0.8 },
-        { index: 1, box: [0, 0, 24, 24], seg_conf: 0.95, cls: 'Healthy', conf: 0.96 },
+        { index: 2, box: [30, 0, 54, 24], seg_conf: 0.9, cls: 'Tilapia', conf: 0.9, status: 'Counted' },
+        { index: 1, box: [0, 0, 24, 24], seg_conf: 0.95, cls: 'Tilapia', conf: 0.95, status: 'Counted' },
       ],
     };
   };
   const { request, fetchBlob, round, batchPath } = await batchTestRound(t, {
     photoStore, processBatchPhoto, clock: () => clockSeconds,
+    processPhoto: () => assert.fail('Batch upload must not call lesion screening'),
   });
   const first = await request('POST', batchPath, batchForm());
   assert.equal(first.batch.n, 1);
   assert.deepEqual(first.round.fish.map(({ code }) => code), ['B1-01', 'B1-02']);
   assert.deepEqual(first.round.fish.map(({ photos }) => photos.map(({ side, batch }) => [
-    side, batch.id, batch.index, batch.status, batch.fish_count,
-  ])), [[['A', first.batch.id, 1, 'Healthy', 2]], [['A', first.batch.id, 2, 'Flagged', 2]]]);
-  assert.deepEqual(first.round.batches.map((b) => [b.id, b.fish_count, b.healthy_count, b.flagged_count]),
-    [[first.batch.id, 2, 1, 1]]);
+    side, batch.id, batch.index, batch.cls, batch.conf, batch.status, batch.fish_count,
+  ])), [[['A', first.batch.id, 1, 'Tilapia', 0.95, 'Counted', 2]], [['A', first.batch.id, 2, 'Tilapia', 0.9, 'Counted', 2]]]);
+  assert.deepEqual(first.round.fish.map(({ status, photos }) => [status, photos[0].top]), [['Counted', null], ['Counted', null]]);
+  const [savedBatch] = first.round.batches;
+  assert.deepEqual([savedBatch.id, savedBatch.fish_count], [first.batch.id, 2]);
+  for (const summary of [first.batch, savedBatch]) {
+    assert.ok(!('healthy_count' in summary) && !('flagged_count' in summary));
+  }
+  assertCountOnly(first.round.assessment, 2);
   for (const url of [first.batch.raw_url, first.batch.annotated_url]) {
     assert.deepEqual(new Uint8Array(await (await fetchBlob(url)).arrayBuffer()), jpegBytes);
   }
@@ -498,6 +522,94 @@ test('offline upload saves shared batch media and appends B2, and deletion keeps
   assert.equal(photoStore.files.size, 2);
   await assert.rejects(fetchBlob(first.batch.raw_url), { status: 404 });
   assert.ok(await fetchBlob(second.batch.annotated_url));
+  const completed = await request('POST', `/api/rounds/${round.id}/complete`);
+  assertCountOnly(completed.assessment, 2);
+  await assertBatchCsv(fetchBlob, round.id, [['batch', 'Tilapia', '0.95', 'Counted'], ['batch', 'Tilapia', '0.9', 'Counted']]);
+});
+
+test('offline single-photo upload rejects counted batch fish', async (t) => {
+  const processBatchPhoto = async () => ({
+    ok: true, annotated: false, fish_count: 1, reasons: [], quality: null,
+    fish: [{ index: 1, box: [0, 0, 24, 24], seg_conf: 0.95, cls: 'Tilapia', conf: 0.95, status: 'Counted' }],
+  });
+  const { request, db, round, batchPath } = await batchTestRound(t, { processBatchPhoto });
+  const { round: before } = await request('POST', batchPath, batchForm());
+  const [{ id: fishId }] = before.fish;
+
+  await assert.rejects(request('POST', `/api/fish/${fishId}/photos/A`, batchForm()),
+    { status: 400, message: /batch photos only/ });
+
+  const after = await request('GET', `/api/rounds/${round.id}`);
+  assert.equal(after.fish[0].status, 'Counted');
+  assert.equal((await db.one('SELECT status FROM fish WHERE id = ?', [fishId])).status, 'Counted');
+  assert.deepEqual(after.batches, before.batches);
+});
+
+test('offline legacy batch snapshots read as count-only and are excluded from agreement', async (t) => {
+  const { request, fetchBlob, db, round } = await batchTestRound(t);
+  const pondPath = `/api/ponds/${round.pond_id}`;
+  const single = await request('POST', '/api/rounds', { pond_id: round.pond_id, sampled_at: '2025-01-01' });
+  await request('POST', `/api/rounds/${single.id}/complete`);
+  await request('POST', `/api/rounds/${single.id}/assessment`, { tech_health: refer });
+  const singleLatest = (await request('GET', pondPath)).latest;
+  const singleDashboardLatest = (await request('GET', '/api/dashboard')).ponds[0].latest;
+  for (const brief of [singleLatest, singleDashboardLatest]) {
+    assert.deepEqual([brief.id, brief.tech_health], [single.id, refer]);
+  }
+
+  const fishId = await db.insert('fish', {
+    round_id: round.id, code: 'B1-01', cls: 'Red sores', conf: 0.92, status: refer, tech_signs: 'red_sores',
+  });
+  const qualityNote = 'Quality note: Photo is too dark.';
+  await db.insert('photos', {
+    fish_id: fishId, side: 'A', path: 'uploads/legacy.jpg', ok: 1,
+    result_json: JSON.stringify({
+      top: { cls: 'Red sores', conf: 0.92 },
+      batch: { id: 'legacy-batch', n: 1, index: 1, fish_count: 1, seg_conf: 0.87, status: 'Flagged' },
+      reasons: ['Screening model unavailable: fish counted but not screened.', '1 fish not screened.', qualityNote],
+    }),
+  });
+  const snapshot = JSON.stringify({
+    health: { status: refer, n: 1, refer_count: 1, screened_share: 1 },
+    readiness: { status: 'Not Ready' },
+    summary: { n_fish: 1, n_screened: 1, avg_weight_g: null, biomass_kg: null, status_counts: { [refer]: 1 } },
+  });
+  await db.update('rounds', round.id, {
+    status: 'completed', sampled_at: '2025-01-02', completed_at: now(), snapshot_json: snapshot, tech_health: refer,
+  });
+  await db.initSchema();
+
+  const view = await request('GET', `/api/rounds/${round.id}`);
+  assertCountOnly(view.assessment, 1);
+  assert.equal(view.fish[0].status, 'Counted');
+  assert.deepEqual(view.batches[0].reasons, [qualityNote]);
+  assert.ok(!('healthy_count' in view.batches[0]) && !('flagged_count' in view.batches[0]));
+  const pond = await request('GET', pondPath);
+  const { ponds } = await request('GET', '/api/dashboard');
+  for (const brief of [pond.rounds[0], pond.latest, ponds[0].latest]) {
+    assert.deepEqual([brief.id, brief.capture_mode, brief.health, brief.refer], [round.id, 'batch', 'Count only', 0]);
+    assert.equal(brief.tech_health, null);
+  }
+  assertCountOnly(pond.latest.assessment, 1);
+  assert.deepEqual([pond.rounds[1].id, pond.rounds[1].tech_health], [single.id, refer]);
+
+  const roundsCsv = await fetchBlob('/api/export/rounds.csv');
+  const [header, ...rows] = (await roundsCsv.text()).trimEnd().split('\r\n');
+  const columns = header.split(',');
+  assert.deepEqual(rows.map((row) => {
+    const cells = row.split(',');
+    return ['id', 'tech_health'].map((column) => cells[columns.indexOf(column)]);
+  }), [[String(single.id), refer], [String(round.id), '']]);
+  await assertBatchCsv(fetchBlob, round.id, [['batch', 'Tilapia', '0.87', 'Counted']]);
+
+  const evaluation = await request('GET', '/api/evaluation?include_demo=false');
+  assert.equal(evaluation.rounds_used, 2);
+  assert.equal(evaluation.health.n, 0);
+  assert.equal(evaluation.screening.n_reviewed, 0);
+  assert.equal((await db.one('SELECT status FROM fish WHERE id = ?', [fishId])).status, refer);
+  const stored = await db.one('SELECT snapshot_json, tech_health FROM rounds WHERE id = ?', [round.id]);
+  assert.equal(stored.snapshot_json, snapshot);
+  assert.equal(stored.tech_health, refer);
 });
 
 test('offline batch upload rolls back raw and annotated files when vision throws', async (t) => {
@@ -520,8 +632,8 @@ test('offline batch uploads in the same millisecond keep independent IDs and med
   const processBatchPhoto = async ({ annotatedPath }) => {
     await photoStore.savePhoto(annotatedPath, jpegBytes);
     return {
-      ok: true, annotated: true, fish_count: 1, healthy_count: 1, flagged_count: 0, reasons: [], quality: null,
-      fish: [{ index: 1, box: [0, 0, 24, 24], seg_conf: 0.95, cls: 'Healthy', conf: 0.96 }],
+      ok: true, annotated: true, fish_count: 1, reasons: [], quality: null,
+      fish: [{ index: 1, box: [0, 0, 24, 24], seg_conf: 0.95, cls: 'Tilapia', conf: 0.95, status: 'Counted' }],
     };
   };
   const { request, batchPath } = await batchTestRound(t, { photoStore, processBatchPhoto, clock: now });
@@ -539,7 +651,8 @@ test('offline batch uploads reject single-fish and completed rounds before savin
   const { request, round, batchPath } = await batchTestRound(t, { photoStore, processBatchPhoto }, 'single');
   await assert.rejects(request('POST', batchPath, batchForm()), { status: 400, message: /single-fish photos/ });
   const batch = await request('POST', '/api/rounds', { pond_id: round.pond_id, capture_mode: 'batch' });
-  await request('POST', `/api/rounds/${batch.id}/complete`);
+  const completed = await request('POST', `/api/rounds/${batch.id}/complete`);
+  assertCountOnly(completed.assessment, 0);
   await assert.rejects(request('POST', `/api/rounds/${batch.id}/batch-photo`, batchForm()),
     { status: 400, message: /completed round/ });
   assert.equal(photoStore.files.size, 0);
@@ -666,6 +779,8 @@ test('offline operator captures two sides, records verified labels, and exports 
   assert.equal(summary.latest.health, refer);
   assert.equal(summary.latest.avg_weight_g, 200);
   assert.deepEqual(summary.drafts, []);
+  const overview = await request('GET', `/api/ponds/${pond.id}`);
+  assert.equal(overview.latest.assessment.health.status, refer);
 
   const evaluation = await request('GET', '/api/evaluation?include_demo=false');
   assert.equal(evaluation.rounds_used, 1);
@@ -690,6 +805,7 @@ test('offline operator captures two sides, records verified labels, and exports 
   const fields = Object.fromEntries(header.split(',').map((name, i) => [name, values[i]]));
   assert.equal(fields.pond, pond.name);
   assert.equal(fields.round_id, String(round.id));
+  assert.equal(fields.capture_mode, 'single');
   assert.equal(fields.code, fish.code);
   assert.equal(fields.cls, 'Skin erosion');
   assert.equal(fields.conf, '0.78');

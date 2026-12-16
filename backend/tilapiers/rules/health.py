@@ -12,6 +12,10 @@ REFER = "Needs action"
 LEGACY_REFER = "Refer to technician"  # label stored by older versions; migrated on open
 UNSCREENED = "Not screened"
 INSUFFICIENT = "Insufficient data"
+# Batch photo rounds identify and count tilapia only: no lesion screening, so no pond health verdict.
+COUNT_ONLY = "Count only"
+COUNTED = "Counted"
+BATCH_NOTE = "Counted in a batch photo. Visual lesion screening is done in Single fish mode."
 HEALTHY = "Healthy"
 EROSION = "Skin erosion"
 RED_SORES = "Red sores"
@@ -75,3 +79,19 @@ def pond_status(statuses, t=Thresholds()):
         status = NORMAL
     return {"status": status, "n": n, "watch_share": round(share, 4), "refer_count": refer,
             "screened_share": share_screened}
+
+
+def count_only_assessment(a):
+    """A batch (count-only) round's assessment: tilapia count, no health verdict, nothing screened.
+
+    Idempotent, and applied on read too, so v1.1.0 batch rounds (which screened each fish) never raise a
+    health alert either. Readiness and weights are kept as computed.
+    """
+    a = dict(a or {})
+    s = dict(a.get("summary") or {})
+    n = int(s.get("n_fish") or 0)
+    a["health"] = {"status": COUNT_ONLY, "n": 0, "watch_share": None, "refer_count": 0, "screened_share": 0.0}
+    s.update({"n_screened": 0, "tilapia_count": n, "classes": {c: 0 for c in CLASSES}, "status_counts": {COUNTED: n}})
+    a["summary"] = s
+    a["capture_mode"] = "batch"
+    return a

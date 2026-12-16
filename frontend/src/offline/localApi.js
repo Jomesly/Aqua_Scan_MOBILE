@@ -18,8 +18,9 @@ import { buildBatchPhotoPaths, buildPhotoPaths, createCapacitorPhotoStore } from
 import {
   DEFAULT_SEG_CONF,
   normalizeBatchResult,
-  STATUS_FLAGGED,
-  STATUS_HEALTHY,
+  BATCH_CLASS,
+  STATUS_COUNTED,
+  batchReasons,
 } from '../lib/batchPostProcess.js';
 import { agreement, errorStats, referRecall } from './rules/evaluation.js';
 import {
@@ -32,11 +33,15 @@ import {
   sizeStats,
 } from './rules/harvest.js';
 import {
+  BATCH_NOTE,
   CLASSES,
   conditionFactor,
+  COUNTED,
+  countOnlyAssessment,
   EROSION,
   fishStatus,
   HEALTHY,
+  INSUFFICIENT,
   mergeSides,
   NORMAL,
   pondStatus,
@@ -418,12 +423,18 @@ export function createLocalApi({
   async function deriveFish(fishId, t = null, model = null) {
     const thresholds = t || (await getThresholds());
     const wModel = model || (await activeWeightModel());
-    const f = await db.one('SELECT * FROM fish WHERE id = ?', [fishId]);
+    const f = await db.one(
+      'SELECT f.*, r.capture_mode FROM fish f JOIN rounds r ON r.id = f.round_id WHERE f.id = ?',
+      [fishId],
+    );
     if (!f) return;
     // Photo length/area exist only on rounds from the sampling-board era; new rounds are measured by hand.
     const w = predictWeight(wModel, f.length_cm, f.area_cm2);
     const k = conditionFactor(firstSet(f.scale_weight_g, w), firstSet(f.ruler_length_cm, f.length_cm));
-    const st = fishStatus(f.cls, f.conf, k, thresholds);
+    // Batch fish are counted, never screened.
+    const st = f.capture_mode === 'batch'
+      ? { status: COUNTED, reasons: [BATCH_NOTE] }
+      : fishStatus(f.cls, f.conf, k, thresholds);
     await db.update('fish', fishId, {
       est_weight_g: w !== null ? roundTo(w, 1) : null,
       k: k !== null ? roundTo(k, 3) : null,
@@ -508,7 +519,9 @@ export function createLocalApi({
       points.push([r.days_of_culture, size.mean_weight_g]);
     }
     const growth = growthTrend(points, t);
-    const ready = readiness(weights, meanK, r.days_of_culture, growth, h.status, t);
+    const batch = r.capture_mode === 'batch';
+    // A batch round has no health verdict, so readiness sees it as "no health data" (never a health review).
+    const ready = readiness(weights, meanK, r.days_of_culture, growth, batch ? INSUFFICIENT : h.status, t);
 
     const classes = {};
     for (const c of CLASSES) classes[c] = fishRows.filter((f) => f.cls === c).length;
@@ -519,7 +532,7 @@ export function createLocalApi({
 
     const model = await activeWeightModel();
     const screenerInfo = await getScreenerInfo();
-    return {
+    const a = {
       health: h,
       readiness: ready,
       growth,
@@ -547,10 +560,17 @@ export function createLocalApi({
       screener: screenerInfo.name,
       computed_at: now(),
     };
+    return batch ? countOnlyAssessment(a) : a;
+  }
+
+  /** A stored snapshot, shown count-only for batch rounds so v1.1.0 batch rounds never raise health alerts. */
+  function assessmentOf(r, snapshotJson) {
+    const a = parseJsonSafe(snapshotJson, null);
+    return a && r.capture_mode === 'batch' ? countOnlyAssessment(a) : a;
   }
 
   async function roundBrief(r) {
-    const a = r.snapshot_json ? parseJsonSafe(r.snapshot_json, null) : await roundAssessment(r.id);
+    const a = r.snapshot_json ? assessmentOf(r, r.snapshot_json) : await roundAssessment(r.id);
     return {
       id: r.id,
       sampled_at: r.sampled_at,
@@ -558,13 +578,15 @@ export function createLocalApi({
       status: r.status,
       source: r.source,
       board_mode: Boolean(r.board_mode),
+      capture_mode: r.capture_mode || 'single',
       health: a.health.status,
       readiness: a.readiness.status,
       avg_weight_g: a.summary.avg_weight_g,
       biomass_kg: a.summary.biomass_kg,
       n_fish: a.summary.n_fish,
       refer: a.summary.status_counts?.[REFER] ?? 0,
-      tech_health: r.tech_health ?? null,
+      // Batch rounds carry no health verdict, not even a stored technician one (v1.1.0 rows).
+      tech_health: r.capture_mode === 'batch' ? null : (r.tech_health ?? null),
       tech_readiness: r.tech_readiness ?? null,
     };
   }
@@ -576,8 +598,15 @@ export function createLocalApi({
     const fishRows = await db.all('SELECT * FROM fish WHERE round_id = ? ORDER BY id', [roundId]);
     r.fish = [];
     for (const f of fishRows) r.fish.push(await fishView(f));
+    if (r.capture_mode === 'batch') {
+      // Batch fish are counted, never screened (v1.1.0 rows included).
+      for (const f of r.fish) {
+        f.status = COUNTED;
+        f.reasons = [BATCH_NOTE];
+      }
+    }
     r.batches = await batchesOf(roundId);
-    r.assessment = snap ? parseJsonSafe(snap, null) : await roundAssessment(roundId);
+    r.assessment = snap ? assessmentOf(r, snap) : await roundAssessment(roundId);
     return r;
   }
 
@@ -755,6 +784,10 @@ export function createLocalApi({
     if (!f) throw new LocalApiError('Fish not found', 404);
     const r = await roundRow(f.round_id);
     if (r.status !== 'draft') throw new LocalApiError('A completed round cannot be edited.', 400);
+    if (r.capture_mode === 'batch') {
+      // A single-fish photo would screen a counted fish.
+      throw new LocalApiError('This round takes batch photos only. Use a Single fish round for lesion screening.', 400);
+    }
 
     const file = typeof formDataOrFile?.get === 'function' ? formDataOrFile.get('file') : formDataOrFile;
     if (!file) throw new LocalApiError('Photo file is required.', 400);
@@ -836,34 +869,41 @@ export function createLocalApi({
           raw_url: `/api/photos/${p.id}/raw`,
           annotated_url: p.annotated_path ? `/api/photos/${p.id}/annotated` : null,
           fish_count: 0,
-          healthy_count: 0,
-          flagged_count: 0,
-          reasons: parseJsonSafe(p.result_json, {})?.reasons || [],
+          reasons: batchReasons(parseJsonSafe(p.result_json, {})?.reasons),
         };
         groups.set(batch.id, g);
       }
       g.fish_count += 1;
-      if (batch.status === STATUS_HEALTHY) g.healthy_count += 1;
-      if (batch.status === STATUS_FLAGGED) g.flagged_count += 1;
     }
     return [...groups.values()].sort((a, b) => a.n - b.n);
   }
 
-  /** Per-fish photo result in the single-photo shape, so merging, status and the assessment work unchanged. */
+  /**
+   * Per-fish photo result in the single-photo shape. Batch mode counts only: no screening `top`, so the fish
+   * never gets a lesion class; the tilapia identification lives in the `batch` block.
+   */
   function batchFishResult(result, f, batch) {
-    const top = f.cls ? { cls: f.cls, conf: f.conf } : null;
     return {
       ok: true,
       reasons: result.reasons,
       quality: result.quality,
       board: null,
       outline: null,
-      detections: top ? [{ ...top, box: f.box }] : [],
-      top,
+      detections: [],
+      top: null,
       length_cm: null,
       area_cm2: null,
       annotated: result.annotated,
-      batch: { ...batch, index: f.index, box: f.box, seg_conf: f.seg_conf, status: f.status, fish_count: result.fish_count },
+      batch: {
+        ...batch,
+        index: f.index,
+        box: f.box,
+        seg_conf: f.seg_conf,
+        cls: BATCH_CLASS,
+        conf: f.seg_conf,
+        status: STATUS_COUNTED,
+        fish_count: result.fish_count,
+      },
     };
   }
 
@@ -887,7 +927,6 @@ export function createLocalApi({
       throw new LocalApiError('Photo is larger than 20 MB.', 413);
     }
 
-    const t = await getThresholds();
     // Batch id = upload time in ms, bumped until unique, so two uploads in the same ms never share id or files.
     const taken = new Set((await batchesOf(roundId)).map((b) => String(b.id)));
     let stamp = Math.floor(now() * 1000);
@@ -904,7 +943,6 @@ export function createLocalApi({
           photoPath: rawPath,
           annotatedPath,
           segConf: DEFAULT_SEG_CONF,
-          detConf: t.det_conf,
         }));
       } catch (err) {
         throw new LocalApiError(err?.message || 'On-device batch processing failed.', 400);
@@ -949,8 +987,6 @@ export function createLocalApi({
         id: batch.id,
         n: batch.n,
         fish_count: result.fish_count,
-        healthy_count: result.healthy_count,
-        flagged_count: result.flagged_count,
         fish: result.fish,
         reasons: result.reasons,
         quality: result.quality,
@@ -1017,7 +1053,7 @@ export function createLocalApi({
       pond,
       rounds: briefs,
       latest: latest
-        ? { ...(await roundBrief(latest)), assessment: parseJsonSafe(latest.snapshot_json, null) }
+        ? { ...(await roundBrief(latest)), assessment: assessmentOf(latest, latest.snapshot_json) }
         : null,
       growth: growthTrend(pts.map((p) => [p.doc, p.avg]), await getThresholds()),
       points: pts,
@@ -1182,7 +1218,8 @@ export function createLocalApi({
     for (const r of rounds) {
       const snap = parseJsonSafe(r.snapshot_json, null);
       if (!snap) continue;
-      if (r.tech_health) hp.push([snap.health.status, r.tech_health]);
+      // Batch rounds give no health verdict: keep them out of the health agreement.
+      if (r.tech_health && r.capture_mode !== 'batch') hp.push([snap.health.status, r.tech_health]);
       if (r.tech_readiness) {
         const sysR = snap.readiness.status;
         rp.push([sysR === SIZE_REVIEW ? APPROACHING : sysR, r.tech_readiness]);
@@ -1190,15 +1227,17 @@ export function createLocalApi({
     }
 
     const fish = includeDemo
-      ? await db.all('SELECT f.* FROM fish f JOIN rounds r ON r.id = f.round_id')
-      : await db.all("SELECT f.* FROM fish f JOIN rounds r ON r.id = f.round_id WHERE f.source = 'real'");
+      ? await db.all('SELECT f.*, r.capture_mode FROM fish f JOIN rounds r ON r.id = f.round_id')
+      : await db.all("SELECT f.*, r.capture_mode FROM fish f JOIN rounds r ON r.id = f.round_id WHERE f.source = 'real'");
+    // Batch fish are counted, never screened: keep them out of the screening agreement.
+    const screenedFish = fish.filter((f) => f.capture_mode !== 'batch');
 
     const techMap = { none: HEALTHY, erosion: EROSION, red_sores: RED_SORES, other: 'Other defect' };
     const screenLabels = [...CLASSES];
-    const screenPairs = fish
+    const screenPairs = screenedFish
       .filter((f) => Boolean(f.tech_signs))
       .map((f) => [f.cls || UNSCREENED, techMap[f.tech_signs]]);
-    const referPairs = fish
+    const referPairs = screenedFish
       .filter((f) => Boolean(f.tech_signs))
       .map((f) => [f.status, f.tech_signs === 'erosion' || f.tech_signs === 'red_sores' ? REFER : 'no']);
     const sm = agreement(screenPairs, screenLabels);
@@ -1246,12 +1285,26 @@ export function createLocalApi({
     };
   }
 
+  /** One fish CSV row. Batch fish read as Tilapia / Counted with the segmenter's confidence. */
+  function csvFishRow(raw) {
+    const { _result_json: rj, ...row } = raw;
+    row.capture_mode = row.capture_mode || 'single';
+    if (row.capture_mode === 'batch') {
+      const b = parseJsonSafe(rj, {})?.batch || {};
+      row.cls = BATCH_CLASS;
+      row.conf = b.seg_conf ?? null;
+      row.status = COUNTED;
+    }
+    return row;
+  }
+
   async function exportCsvBlob(kind, roundId = null) {
     let rows;
     if (kind === 'fish') {
-      let sql = 'SELECT p.name AS pond, r.id AS round_id, r.sampled_at, r.days_of_culture, f.code, f.source, f.cls, '
-        + 'f.conf, f.status, f.length_cm, f.area_cm2, f.est_weight_g, f.k, f.scale_weight_g, '
-        + 'f.ruler_length_cm, f.tech_signs, f.tech_note, f.sides '
+      let sql = 'SELECT p.name AS pond, r.id AS round_id, r.sampled_at, r.days_of_culture, r.capture_mode, f.code, '
+        + 'f.source, f.cls, f.conf, f.status, f.length_cm, f.area_cm2, f.est_weight_g, f.k, f.scale_weight_g, '
+        + 'f.ruler_length_cm, f.tech_signs, f.tech_note, f.sides, '
+        + '(SELECT ph.result_json FROM photos ph WHERE ph.fish_id = f.id AND ph.current = 1 ORDER BY ph.id LIMIT 1) AS _result_json '
         + 'FROM fish f JOIN rounds r ON r.id = f.round_id JOIN ponds p ON p.id = r.pond_id';
       const params = [];
       if (roundId !== null && roundId !== undefined) {
@@ -1259,7 +1312,7 @@ export function createLocalApi({
         params.push(roundId);
       }
       sql += ' ORDER BY r.sampled_at, f.id';
-      rows = await db.all(sql, params);
+      rows = (await db.all(sql, params)).map(csvFishRow);
     } else if (kind === 'rounds') {
       const roundRows = await db.all(
         'SELECT r.*, p.name AS pond FROM rounds r JOIN ponds p ON p.id = r.pond_id ORDER BY r.sampled_at',

@@ -1,8 +1,9 @@
 import {
   CheckCircle2, CircleDashed, Clock, Database, Eye, FlaskConical, HelpCircle, ShieldAlert, ShieldCheck,
-  OctagonAlert, TrendingUp, Droplet, Eraser,
+  OctagonAlert, TrendingUp, Droplet, Eraser, Fish, Hash,
 } from 'lucide-react';
 import { NEEDS_ACTION, normalizeHealth } from '../lib/labels';
+import { BATCH_CLASS, formatSegConf } from '../lib/batchPostProcess';
 
 const HEALTH = {
   Normal: { tone: 'good', Icon: ShieldCheck },
@@ -10,6 +11,9 @@ const HEALTH = {
   [NEEDS_ACTION]: { tone: 'critical', Icon: OctagonAlert },
   'Not screened': { tone: 'unknown', Icon: CircleDashed },
   'Insufficient data': { tone: 'unknown', Icon: HelpCircle, label: 'No data' },
+  // Batch photo rounds count tilapia only: neutral, never an alert.
+  'Count only': { tone: 'aqua', Icon: Hash },
+  Counted: { tone: 'aqua', Icon: Fish },
 };
 
 const READINESS = {
@@ -47,6 +51,13 @@ export function ClassBadge({ cls, conf, size }) {
   if (!cls) return <Badge map={HEALTH} value="Not screened" size={size} prefix="Screening" />;
   return <Badge map={CLASSES} value={cls} size={size} prefix="Screening"
     suffix={conf != null ? `${Math.round(conf * 100)}%` : null} />;
+}
+
+const IDENTIFIED = { [BATCH_CLASS]: { tone: 'aqua', Icon: Fish } };
+
+/** Batch photo identification: "Tilapia 87%" (segmenter confidence). Never a screening result. */
+export function TilapiaBadge({ conf, size }) {
+  return <Badge map={IDENTIFIED} value={BATCH_CLASS} size={size} prefix="Identified" suffix={formatSegConf(conf)} />;
 }
 
 export function DemoTag() {
