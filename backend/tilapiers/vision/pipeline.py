@@ -71,10 +71,15 @@ def merge_sides(results):
 
 
 # ------------------------------------------------------------------ batch photo mode
+# Batch mode identifies and counts tilapia only. Visual lesion screening stays in single-fish mode.
+BATCH_CLASS = "Tilapia"
+STATUS_COUNTED = "Counted"
+# Legacy v1.1.0 batch statuses, kept so older rounds still read.
 STATUS_HEALTHY, STATUS_FLAGGED, STATUS_NOT_SCREENED = "Healthy", "Flagged", "Not screened"
-STATUS_COLORS = {STATUS_HEALTHY: (80, 160, 40), STATUS_FLAGGED: (30, 30, 200), STATUS_NOT_SCREENED: (150, 150, 150)}
-BLUR_KSIZE = 31
-MIN_CROP_PX = 16
+OUTLINE_COLOR = (208, 224, 64)  # BGR aqua (#40E0D0), crisp on water, trays and skin
+OUTLINE_SHADOW = (40, 40, 40)   # dark underlay so the aqua line reads on bright backgrounds too
+TAG_COLOR = (128, 128, 0)       # BGR deep teal (#008080) behind white numbers
+TAG_FONT_SCALE = 0.8
 
 
 def _reading_order(fish, img_h):
@@ -83,23 +88,55 @@ def _reading_order(fish, img_h):
     return sorted(fish, key=lambda f: ((f["box"][1] + f["box"][3]) / 2 // band, (f["box"][0] + f["box"][2]) / 2))
 
 
-def _screen_crop(img, f, t, screener):
-    """Blur everything outside this fish's mask, screen the crop. Returns (cls, conf, dets in photo px)."""
-    x, y, w, h = f["rect"]
-    crop = img[y:y + h, x:x + w]
-    focused = cv2.GaussianBlur(crop, (BLUR_KSIZE, BLUR_KSIZE), 0)
-    inside = f["mask"] > 0
-    focused[inside] = crop[inside]
-    dets = screener.predict(focused, t.det_conf)
-    disease = [d for d in dets if d["cls"] != HEALTHY]
-    best = max(disease or dets, key=lambda d: d["conf"]) if dets else None
-    return (best["cls"], best["conf"]) if best else (None, None)
+def _mask_centroid(f):
+    """Centroid of the fish mask in photo px; the box centre when the mask is empty."""
+    m = cv2.moments(f["mask"], True)
+    if m["m00"] > 0:
+        return f["rect"][0] + m["m10"] / m["m00"], f["rect"][1] + m["m01"] / m["m00"]
+    return (f["box"][0] + f["box"][2]) / 2, (f["box"][1] + f["box"][3]) / 2
 
 
-def process_batch_photo(img, t, segmenter, screener, annotated_path, seg_conf=0.65):
-    """Batch photo: count every tilapia (segmenter), screen each one on its own masked crop (screener).
+def _overlaps(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
-    Mirrors BatchPipeline.kt. Quality problems are notes; nothing is rejected.
+
+def place_tags(centres, sizes, img_w, img_h):
+    """Tag rectangles (x0, y0, x1, y1) centred on each fish, clamped inside the image.
+
+    A tag that would overlap an earlier one is moved down/up in steps of its own height (+2 px) until it is
+    clear; if no step is clear within 8 tries it keeps its first position. Mirrors BatchPipeline.placeTags.
+    """
+    placed = []
+    for (cx, cy), (w, h) in zip(centres, sizes):
+        w, h = min(w, img_w), min(h, img_h)
+
+        def at(dy, w=w, h=h, cx=cx, cy=cy):
+            x0 = min(max(int(round(cx - w / 2)), 0), img_w - w)
+            y0 = min(max(int(round(cy - h / 2 + dy)), 0), img_h - h)
+            return (x0, y0, x0 + w, y0 + h)
+
+        pick = at(0)
+        step = h + 2
+        for k in range(9):
+            dy = 0 if k == 0 else ((k + 1) // 2) * step * (1 if k % 2 else -1)
+            cand = at(dy)
+            if not any(_overlaps(cand, p) for p in placed):
+                pick = cand
+                break
+        placed.append(pick)
+    return placed
+
+
+def _tag_size(text):
+    (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, TAG_FONT_SCALE, 2)
+    return tw + 10, th + base + 8, th, base
+
+
+def process_batch_photo(img, t, segmenter, annotated_path, seg_conf=0.65):
+    """Batch photo: identify and count every tilapia with the segmenter. No lesion screening.
+
+    Mirrors BatchPipeline.kt. Quality problems are notes; nothing is rejected. `t` keeps the call shape of
+    process_photo and is not used.
     """
     from .segmentation import MAX_BATCH_FISH
 
@@ -115,39 +152,38 @@ def process_batch_photo(img, t, segmenter, screener, annotated_path, seg_conf=0.
                            "spread the fish out on a plain surface and retake.")
         if found > MAX_BATCH_FISH:
             reasons.append(f"Showing the {MAX_BATCH_FISH} clearest fish of {found} found.")
-        if fish and not screener.available:
-            reasons.append("Screening model unavailable: fish counted but not screened.")
 
-    out = []
-    for i, f in enumerate(_reading_order(fish, img.shape[0]), start=1):
-        bw, bh = f["box"][2] - f["box"][0], f["box"][3] - f["box"][1]
-        cls = conf = None
-        if screener.available and bw >= MIN_CROP_PX and bh >= MIN_CROP_PX:
-            cls, conf = _screen_crop(img, f, t, screener)
-        status = STATUS_NOT_SCREENED if cls is None else STATUS_HEALTHY if cls == HEALTHY else STATUS_FLAGGED
-        out.append({**f, "index": i, "cls": cls, "conf": conf, "status": status})
-    unscreened = sum(1 for f in out if f["status"] == STATUS_NOT_SCREENED)
-    if screener.available and unscreened:
-        reasons.append(f"{unscreened} fish not screened: no fish class above the detection threshold "
-                       f"({t.det_conf:.0%}) or too small.")
+    out = [{**f, "index": i} for i, f in enumerate(_reading_order(fish, img.shape[0]), start=1)]
 
     long_side = max(img.shape[:2])
     s = 1280 / long_side if long_side > 1280 else 960 / long_side if long_side < 960 else 1.0
-    vis = cv2.resize(img, (round(img.shape[1] * s), round(img.shape[0] * s)),
+
+    def half_up(v):  # Kotlin roundToInt: halves round up, so both platforms draw the same size
+        return max(1, int(np.floor(v + 0.5)))
+
+    vis = cv2.resize(img, (half_up(img.shape[1] * s), half_up(img.shape[0] * s)),
                      interpolation=cv2.INTER_CUBIC if s > 1 else cv2.INTER_AREA) if s != 1 else img.copy()
+    vh, vw = vis.shape[:2]
     for f in out:
         contours, _ = cv2.findContours(f["mask"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         x, y = f["rect"][:2]
         scaled = [((c.reshape(-1, 2) + (x, y)) * s).astype(np.int32) for c in contours if len(c) >= 2]
         if scaled:
-            cv2.polylines(vis, scaled, True, STATUS_COLORS[f["status"]], 3, cv2.LINE_AA)
-    for f in out:  # tags last, so no outline crosses a number
-        _tag(vis, f"#{f['index']}", int(f["box"][0] * s), int(f["box"][1] * s), STATUS_COLORS[f["status"]])
+            cv2.polylines(vis, scaled, True, OUTLINE_SHADOW, 5, cv2.LINE_AA)
+            cv2.polylines(vis, scaled, True, OUTLINE_COLOR, 3, cv2.LINE_AA)
+    # Tags last, at each fish's mask centroid, so no outline crosses a number and neighbours do not pile up.
+    texts = [f"#{f['index']}" for f in out]
+    metrics = [_tag_size(tx) for tx in texts]
+    centres = [(cx * s, cy * s) for cx, cy in (_mask_centroid(f) for f in out)]
+    rects = place_tags(centres, [(m[0], m[1]) for m in metrics], vw, vh)
+    for tx, (x0, y0, x1, y1), (_, _, _, base) in zip(texts, rects, metrics):
+        cv2.rectangle(vis, (x0, y0), (x1 - 1, y1 - 1), TAG_COLOR, -1)
+        cv2.rectangle(vis, (x0, y0), (x1 - 1, y1 - 1), (255, 255, 255), 1)
+        cv2.putText(vis, tx, (x0 + 5, y1 - base - 4), cv2.FONT_HERSHEY_SIMPLEX, TAG_FONT_SCALE,
+                    (255, 255, 255), 2, cv2.LINE_AA)
     annotated = bool(cv2.imwrite(str(annotated_path), vis, [cv2.IMWRITE_JPEG_QUALITY, 85]))
 
     public = [{"index": f["index"], "box": [round(v, 1) for v in f["box"]], "seg_conf": round(f["seg_conf"], 4),
-               "cls": f["cls"], "conf": f["conf"], "status": f["status"]} for f in out]
-    return {"ok": True, "fish_count": len(public),
-            "healthy_count": sum(1 for f in public if f["status"] == STATUS_HEALTHY),
-            "flagged_count": sum(1 for f in public if f["status"] == STATUS_FLAGGED),
-            "fish": public, "annotated": annotated, "reasons": reasons, "quality": q}
+               "cls": BATCH_CLASS, "conf": round(f["seg_conf"], 4), "status": STATUS_COUNTED} for f in out]
+    return {"ok": True, "fish_count": len(public), "fish": public, "annotated": annotated, "reasons": reasons,
+            "quality": q}

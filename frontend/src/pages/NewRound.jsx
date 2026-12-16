@@ -122,6 +122,11 @@ export default function NewRound() {
           onChange={(v) => setForm({ ...form, capture_mode: v })}
           options={[{ value: 'single', label: 'Single fish', icon: Fish },
             { value: 'batch', label: 'Batch photo', icon: Images }]} />
+        <p className="xs muted" id="mode-help">
+          {form.capture_mode === 'batch'
+            ? 'Batch photo: tilapia identification and counting from one photo of many fish. No lesion screening.'
+            : 'Single fish: two photos per fish, each screened for visible skin lesions, plus your weight and length.'}
+        </p>
       </div>
 
       <div className="scan-go">

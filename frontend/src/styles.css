@@ -1937,3 +1937,7 @@ td.wrap-cell { white-space: normal; min-width: 220px; }
 .batch-fish li { display: flex; align-items: center; gap: var(--space-3); min-height: 44px; padding: 0 var(--space-2);
   border-radius: 8px; background: var(--surface-2); min-width: 0; flex-wrap: wrap; }
 .batch-num { font-family: var(--font-mono); font-weight: 650; min-width: 2.5ch; }
+
+.tone-aqua { color: var(--primary); background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 22%, transparent); }
+.bar-fill.tone-aqua { background: var(--primary); }
+.batch-summary { display: grid; gap: var(--space-2); }

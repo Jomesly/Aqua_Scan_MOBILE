@@ -26,12 +26,12 @@ test('batch photo processing dispatches normalized options on native and returns
     isNative: () => true,
     plugin: {
       async processBatchPhoto(options) {
-        assert.deepEqual(options, { ...paths, segConf: 0.8, detConf: 0.25 });
+        assert.deepEqual(options, { ...paths, segConf: 0.8 });
         return result;
       },
     },
   });
-  assert.equal(await vision.processBatchPhoto({ ...paddedPaths, segConf: '0.8' }), result);
+  assert.equal(await vision.processBatchPhoto({ ...paddedPaths, segConf: '0.8', detConf: 0.25 }), result);
 });
 
 test('normalizeProcessPhotoOptions trims paths and supplies defaults', () => {

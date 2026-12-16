@@ -126,6 +126,9 @@ export default function Evaluation() {
         </div>
       </div>
 
+      <p className="small muted">Batch photo rounds count tilapia only: they are left out of the health and screening
+        agreement below. Visual lesion screening is for Single fish rounds.</p>
+
       <Card title="Screening vs your checks" icon={Stethoscope} hint={`${data.screening.n_reviewed} fish checked. Only checked fish count. Record optional checks for a sample of Normal fish as well as flagged fish on each round's page to measure missed defects.`}>
         <div className="stats three">
           <Stat label="Accuracy (3 classes)" value={fmtPct(data.screening.accuracy, 1)} />

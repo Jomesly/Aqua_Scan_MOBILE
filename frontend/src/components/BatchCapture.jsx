@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { Camera, Loader2, Trash2 } from 'lucide-react';
 import { Button, Disclosure, Notice } from './ui';
 import { ApiImage } from './ApiMedia';
-import { ClassBadge } from './Status';
+import { TilapiaBadge } from './Status';
 import { api } from '../lib/api';
 import { fishCamera } from '../lib/camera';
-import { formatBatchAnswer } from '../lib/batchPostProcess';
+import { BATCH_SCREENING_NOTE, batchReasons, formatBatchAnswer } from '../lib/batchPostProcess';
 
 const INPUT_ID = 'batch-photo-input';
 
@@ -17,15 +17,15 @@ function batchFish(round, batchId) {
     .sort((x, y) => x.b.index - y.b.index);
 }
 
-function answerOf(batch) {
-  return formatBatchAnswer({
-    ...batch,
-    unscreened_count: batch.fish_count - batch.healthy_count - batch.flagged_count,
-  });
-}
+const answerOf = (batch) => formatBatchAnswer(batch);
 
-function BatchResult({ round, batch, latest, onDelete, deleting }) {
+/**
+ * One batch photo: "N tilapia counted", the annotated photo and the numbered list (#1 · Tilapia · 87%).
+ * `onDelete` is optional: a completed round shows the same view read-only.
+ */
+export function BatchResult({ round, batch, latest, onDelete, deleting }) {
   const fish = batchFish(round, batch.id);
+  const notes = batchReasons(batch.reasons);
   return (
     <div className="batch-result">
       <p className={`batch-answer ${latest ? 'lg' : ''}`}>{answerOf(batch)}</p>
@@ -33,30 +33,49 @@ function BatchResult({ round, batch, latest, onDelete, deleting }) {
         <ApiImage className="batch-photo" src={batch.annotated_url} alt={`Batch photo ${batch.n}: ${answerOf(batch)}`}
           loading="lazy" />
       ) : null}
-      {batch.reasons?.length ? <p className="xs muted">{batch.reasons.join(' ')}</p> : null}
+      {notes.length ? <p className="xs muted">{notes.join(' ')}</p> : null}
       {fish.length ? (
         <Disclosure summary={`Fish list (${fish.length})`} defaultOpen={latest} card={false} className="batch-list">
           <ol className="batch-fish">
             {fish.map(({ f, b }) => (
               <li key={f.id}>
                 <span className="batch-num">#{b.index}</span>
-                <ClassBadge cls={f.cls} conf={f.conf} />
+                <TilapiaBadge conf={b.seg_conf} />
               </li>
             ))}
           </ol>
         </Disclosure>
       ) : null}
-      <div className="row">
-        <Button className="ghost" icon={Trash2} busy={deleting} onClick={() => onDelete(batch)}>
-          Delete batch {batch.n}
-        </Button>
-      </div>
+      {onDelete ? (
+        <div className="row">
+          <Button className="ghost" icon={Trash2} busy={deleting} onClick={() => onDelete(batch)}>
+            Delete batch {batch.n}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
 
+/** Every batch photo of a round, newest first, read-only (completed rounds). */
+export function BatchResults({ round }) {
+  const batches = [...(round.batches || [])].reverse();
+  const total = batches.reduce((n, b) => n + (Number(b.fish_count) || 0), 0);
+  return (
+    <section className="card batch-capture" aria-labelledby="batch-results-title">
+      <h2 id="batch-results-title">Batch photos</h2>
+      <p className="batch-answer lg">{formatBatchAnswer({ fish_count: total })}</p>
+      <p className="small muted">{BATCH_SCREENING_NOTE}</p>
+      {batches.length ? batches.map((b, i) => (
+        <BatchResult key={b.id} round={round} batch={b} latest={i === 0} />
+      )) : <p className="muted">No batch photos in this round.</p>}
+    </section>
+  );
+}
+
 /**
- * Batch photo mode: one photo of many tilapia. Every fish is counted, outlined, numbered and screened on its own.
+ * Batch photo mode: one photo of many tilapia. Every fish is identified, counted, outlined and numbered.
+ * No lesion screening here: that is Single fish mode.
  */
 export default function BatchCapture({ round, onRound, onAnnounce }) {
   const [busy, setBusy] = useState(false);
@@ -71,7 +90,7 @@ export default function BatchCapture({ round, onRound, onAnnounce }) {
     if (!file) return;
     setBusy(true);
     setErr(null);
-    onAnnounce?.('Counting and screening fish…');
+    onAnnounce?.('Counting tilapia…');
     const fd = new FormData();
     fd.append('file', file);
     try {
@@ -122,7 +141,7 @@ export default function BatchCapture({ round, onRound, onAnnounce }) {
     <section className="card batch-capture" aria-labelledby="batch-title">
       <h2 id="batch-title">Batch capture</h2>
       <p className="small muted">Lay the fish side by side on a plain surface, not touching, and photograph them all at once.
-        Each fish is counted, outlined, numbered and screened for visible skin defects.</p>
+        Each tilapia is identified, counted, outlined and numbered. For visual lesion screening, use a Single fish round.</p>
       {useNativeCamera ? (
         <Button className="primary batch-take" icon={Camera} busy={busy} onClick={captureNative}>{label}</Button>
       ) : (
@@ -133,7 +152,7 @@ export default function BatchCapture({ round, onRound, onAnnounce }) {
           {label}
         </label>
       )}
-      {busy ? <p className="small muted" role="status">Counting and screening fish…</p> : null}
+      {busy ? <p className="small muted" role="status">Counting tilapia…</p> : null}
       {err ? <Notice kind="error">{err}</Notice> : null}
       {latest ? (
         <BatchResult round={round} batch={latest} latest onDelete={remove} deleting={deleting === latest.id} />

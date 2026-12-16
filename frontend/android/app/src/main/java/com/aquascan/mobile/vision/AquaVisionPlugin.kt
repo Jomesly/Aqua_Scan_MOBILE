@@ -15,7 +15,7 @@ import java.util.concurrent.RejectedExecutionException
  * Methods:
  *   - getModelInfo() -> { name, available, error, classes }
  *   - processPhoto({ photoPath, annotatedPath, detConf }) — direct screening; legacy board options are ignored
- *   - processBatchPhoto({ photoPath, annotatedPath, segConf, detConf }) — batch photo: segment, then screen each fish
+ *   - processBatchPhoto({ photoPath, annotatedPath, segConf }) — batch photo: identify and count tilapia (no screening)
  */
 @CapacitorPlugin(name = "AquaVision")
 class AquaVisionPlugin : Plugin() {
@@ -143,8 +143,8 @@ class AquaVisionPlugin : Plugin() {
     }
 
     /**
-     * Batch photo mode: count every tilapia, screen each one on a masked crop, save one annotated photo.
-     * Options: { photoPath, annotatedPath, segConf (default 0.65), detConf (default 0.25) }.
+     * Batch photo mode: identify and count every tilapia, save one annotated photo. No lesion screening.
+     * Options: { photoPath, annotatedPath, segConf (default 0.65) }. A detConf sent by older web bundles is ignored.
      */
     @PluginMethod
     fun processBatchPhoto(call: PluginCall) {
@@ -160,23 +160,17 @@ class AquaVisionPlugin : Plugin() {
         val rawPhotoPath = call.getString("photoPath")
         val rawAnnotatedPath = call.getString("annotatedPath")
         val segConf = call.getDouble("segConf") ?: VisionConstants.DEFAULT_SEG_CONF
-        val detConf = call.getDouble("detConf") ?: VisionConstants.DEFAULT_DET_CONF
 
         if (!segConf.isFinite() || segConf <= 0.0 || segConf > 1.0) {
             call.reject("segConf must be a finite number in (0, 1].")
-            return
-        }
-        if (!detConf.isFinite() || detConf <= 0.0 || detConf > 1.0) {
-            call.reject("detConf must be a finite number in (0, 1].")
             return
         }
 
         try {
             worker.execute {
                 try {
-                    val activeScreener = screener
                     val activeSegmenter = segmenter
-                    if (destroyed || activeScreener == null || activeSegmenter == null) {
+                    if (destroyed || activeSegmenter == null) {
                         call.reject("AquaVision plugin has been destroyed.", "E_DESTROYED")
                         return@execute
                     }
@@ -188,9 +182,7 @@ class AquaVisionPlugin : Plugin() {
                         photoFile = photoFile,
                         annotatedFile = annotatedFile,
                         segConf = segConf,
-                        detConf = detConf,
                         segmenter = activeSegmenter,
-                        screener = activeScreener,
                     )
                     call.resolve(result.toJSObject())
                 } catch (exc: SecurityException) {
