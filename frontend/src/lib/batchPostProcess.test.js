@@ -62,7 +62,7 @@ test('batch options trim paths and apply confidence defaults', () => {
   assert.deepEqual(normalizeProcessBatchPhotoOptions({
     photoPath: `  ${paths.photoPath}\n`,
     annotatedPath: `\t${paths.annotatedPath} `,
-  }), { ...paths, segConf: 0.65 });
+  }), { ...paths, segConf: 0.45 });
 });
 
 test('batch options require nonblank paths without NUL bytes', () => {

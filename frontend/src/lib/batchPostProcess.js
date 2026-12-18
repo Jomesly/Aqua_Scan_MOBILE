@@ -5,7 +5,7 @@
  * Native output is never trusted blindly: it is re-validated, capped, re-indexed and re-counted here.
  */
 
-export const DEFAULT_SEG_CONF = 0.65;
+export const DEFAULT_SEG_CONF = 0.45;
 export const MAX_BATCH_FISH = 50;
 export const BATCH_CLASS = 'Tilapia';
 export const STATUS_COUNTED = 'Counted';

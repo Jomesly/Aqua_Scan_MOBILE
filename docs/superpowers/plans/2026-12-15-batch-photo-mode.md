@@ -1,5 +1,7 @@
 # Batch Photo Mode Implementation Plan
 
+> **Superseded defaults (v2.0.0):** the sharp-background YOLO11s-seg v2 model ships with batch seg confidence **0.45** (was 0.65 / 65%) and batch NMS IoU **0.55** (was 0.45). Single-fish NMS IoU stays 0.45. Values below are historical.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (Native: Claude builds every task; Codex writes tests + read-only review afterwards). Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add a second round type, **Batch photo**. One photo of many tilapia is segmented by `YOLO11s-seg`. Each fish is cropped, the area outside its mask is blurred, and the crop is screened by the existing `yolov8s_best` model. **Single fish** mode stays exactly as it is.

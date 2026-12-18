@@ -144,7 +144,7 @@ class AquaVisionPlugin : Plugin() {
 
     /**
      * Batch photo mode: identify and count every tilapia, save one annotated photo. No lesion screening.
-     * Options: { photoPath, annotatedPath, segConf (default 0.65) }. A detConf sent by older web bundles is ignored.
+     * Options: { photoPath, annotatedPath, segConf (default 0.45) }. A detConf sent by older web bundles is ignored.
      */
     @PluginMethod
     fun processBatchPhoto(call: PluginCall) {

@@ -62,17 +62,27 @@ def test_decode_samples_nonuniform_logits_with_letterbox_padding_and_pixel_cente
     np.testing.assert_array_equal(fish[0]["mask"], want)
 
 
-def test_decode_filters_threshold_and_suppresses_only_the_lower_scoring_overlapping_anchor():
+def test_decode_keeps_scores_at_the_default_confidence():
     predictions, protos = model_outputs([
-        (51, 51, 40, 40, 0.8, 1),
         (50, 50, 40, 40, 0.95, 1),
-        (150, 50, 40, 40, 0.649, 1),
-        (250, 50, 40, 40, 0.65, 1),
+        (150, 50, 40, 40, 0.449, 1),
+        (250, 50, 40, 40, 0.45, 1),
     ])
     fish, found = decode_seg(predictions, protos, 1, 0, 0, (640, 640))
     assert found == 2
     assert [item["box"][0] for item in fish] == [30, 230]
-    assert [item["seg_conf"] for item in fish] == pytest.approx([0.95, 0.65])
+    assert [item["seg_conf"] for item in fish] == pytest.approx([0.95, 0.45])
+
+
+def test_decode_suppresses_overlaps_at_the_default_nms_iou():
+    predictions, protos = model_outputs([
+        (50, 50, 20, 20, 0.95, 1),
+        (50, 50, 11, 20, 0.9, 1),  # Nested box with IoU 0.55.
+        (50, 50, 10, 20, 0.85, 1),  # Nested box with IoU 0.50.
+    ])
+    fish, found = decode_seg(predictions, protos, 1, 0, 0, (640, 640))
+    assert found == 2
+    assert [item["seg_conf"] for item in fish] == pytest.approx([0.95, 0.85])
 
 
 def test_decode_reports_post_nms_count_before_capping_at_fifty():

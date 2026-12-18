@@ -24,7 +24,7 @@ import kotlin.math.min
  *
  * Mirrors `letterbox()` / `decode_seg()` in scripts/export_seg_onnx.py, which is checked against Ultralytics
  * PyTorch predict(): letterbox 640 (pad 114) -> outputs [1,37,N] (cx,cy,w,h, score, 32 coeffs) and
- * [1,32,160,160] prototypes -> score >= segConf -> top 300 -> greedy NMS (IoU 0.45) -> first 50 ->
+ * [1,32,160,160] prototypes -> score >= segConf -> top 300 -> greedy NMS (IoU 0.55) -> first 50 ->
  * per-fish mask logits sampled straight into crop pixels, cut to the box, > 0. Fish with an empty mask are
  * dropped, as Ultralytics does. Loaded lazily on the first batch photo, so single-fish mode never pays for it.
  */
@@ -196,7 +196,9 @@ internal class OnnxBatchSegmenter(private val context: Context) : Closeable {
     ): SegOutput {
         val n = numAnchors
         val scoreRow = 4 * n
-        val candidates = (0 until n).filter { preds[scoreRow + it] >= segConf }
+        // Compare in float32, as NumPy does in decode_seg(): a score of exactly float32(segConf) is kept.
+        val minScore = segConf.toFloat()
+        val candidates = (0 until n).filter { preds[scoreRow + it] >= minScore }
             .sortedByDescending { preds[scoreRow + it] }
             .take(VisionConstants.SEG_PRE_NMS_MAX)
         val lbBoxes = HashMap<Int, DoubleArray>(candidates.size * 2)

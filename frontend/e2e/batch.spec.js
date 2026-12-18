@@ -31,7 +31,7 @@ async function expectNumberedFish(section) {
   for (const [index, item] of (await fish.all()).entries()) {
     await expect(item.getByText(`#${index + 1}`, { exact: true })).toBeVisible();
     await expect(item.locator('.badge')).toContainText('Tilapia');
-    await expect(item.locator('.badge-suffix')).toHaveText(/^(?:[6-9]\d|100)%$/);
+    await expect(item.locator('.badge-suffix')).toHaveText(/^(?:4[5-9]|[5-9]\d|100)%$/);
   }
 }
 

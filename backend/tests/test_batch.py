@@ -29,7 +29,7 @@ class FakeSegmenter:
         self.found = len(self.fish) if found is None else found
 
     def predict(self, _img, conf):
-        assert conf == 0.65
+        assert conf == 0.45
         return self.fish, self.found
 
 
@@ -74,7 +74,7 @@ def test_no_tilapia_explains_threshold_and_persists_no_fish(batch_service, batch
     assert result["ok"] and result["annotated"]
     assert cv2.imread(str(annotated)) is not None
     assert result["fish_count"] == 0
-    assert any("No tilapia found" in reason and "65%" in reason for reason in result["reasons"])
+    assert any("No tilapia found" in reason and "45%" in reason for reason in result["reasons"])
 
     saved = svc.upload_batch_photo(batch_round["id"], jpeg)
     assert saved["batch"]["fish_count"] == 0
