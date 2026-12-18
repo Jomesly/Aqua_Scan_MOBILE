@@ -23,7 +23,7 @@ from .vision import pipeline, quality
 
 SIDES = ("A", "B")
 CAPTURE_MODES = ("single", "batch")
-BATCH_SEG_CONF = 0.65
+BATCH_SEG_CONF = 0.45
 TECH_SIGNS = ("none", "erosion", "red_sores", "other")
 HEALTH_LABELS = [health.NORMAL, health.WATCH, health.REFER]
 READY_LABELS = [harvest.NOT_READY, harvest.APPROACHING, harvest.READY]

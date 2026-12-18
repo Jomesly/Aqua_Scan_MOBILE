@@ -15,8 +15,8 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-SEG_CONF = 0.65
-NMS_IOU = 0.45
+SEG_CONF = 0.45
+NMS_IOU = 0.55
 MAX_BATCH_FISH = 50
 PRE_CAP_MAX = 300
 CROP_PAD = 0.06

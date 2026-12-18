@@ -132,7 +132,7 @@ def _tag_size(text):
     return tw + 10, th + base + 8, th, base
 
 
-def process_batch_photo(img, t, segmenter, annotated_path, seg_conf=0.65):
+def process_batch_photo(img, t, segmenter, annotated_path, seg_conf=0.45):
     """Batch photo: identify and count every tilapia with the segmenter. No lesion screening.
 
     Mirrors BatchPipeline.kt. Quality problems are notes; nothing is rejected. `t` keeps the call shape of

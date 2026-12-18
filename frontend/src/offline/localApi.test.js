@@ -477,7 +477,7 @@ test('offline upload saves shared batch media and appends B2, and deletion keeps
   const processBatchPhoto = async (options) => {
     const { photoPath, annotatedPath } = options;
     assert.ok(await photoStore.readPhotoBlob(photoPath));
-    assert.deepEqual(options, { photoPath, annotatedPath, segConf: 0.65 });
+    assert.deepEqual(options, { photoPath, annotatedPath, segConf: 0.45 });
     await photoStore.savePhoto(annotatedPath, jpegBytes);
     return {
       ok: true, annotated: true, fish_count: 500, reasons: [], quality: null,

@@ -42,8 +42,8 @@ internal object VisionConstants {
     // Batch photo mode: YOLO11s-seg fish segmentation (scripts/export_seg_onnx.py is the reference decoder).
     const val SEG_MODEL_NAME = "yolo11s_batch_seg"
     const val SEG_MODEL_ASSET_PATH = "models/yolo11s_batch_seg.onnx"
-    const val DEFAULT_SEG_CONF = 0.65
-    const val SEG_NMS_IOU = 0.45
+    const val DEFAULT_SEG_CONF = 0.45
+    const val SEG_NMS_IOU = 0.55
     const val SEG_PRE_NMS_MAX = 300
     const val SEG_NUM_COEFFS = 32
     const val SEG_PAD_VALUE = 114.0
