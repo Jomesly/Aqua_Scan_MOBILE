@@ -24,10 +24,9 @@ import kotlin.math.min
  *
  * Mirrors `letterbox()` / `decode_seg()` in scripts/export_seg_onnx.py, which is checked against Ultralytics
  * PyTorch predict(): letterbox 640 (pad 114) -> outputs [1,37,N] (cx,cy,w,h, score, 32 coeffs) and
- * [1,32,160,160] prototypes -> score >= segConf -> top 300 -> greedy NMS (IoU 0.55) -> giant-blob sanity
- * guard -> first 50 -> per-fish mask logits sampled straight into crop pixels, cut to the box, > 0. Fish
- * with an empty mask are dropped, as Ultralytics does. Loaded lazily on the first batch photo, so
- * single-fish mode never pays for it.
+ * [1,32,160,160] prototypes -> score >= segConf -> top 300 -> greedy NMS (IoU 0.55) -> first 50 ->
+ * per-fish mask logits sampled straight into crop pixels, cut to the box, > 0. Fish with an empty mask are
+ * dropped, as Ultralytics does. Loaded lazily on the first batch photo, so single-fish mode never pays for it.
  */
 internal class OnnxBatchSegmenter(private val context: Context) : Closeable {
 
@@ -219,72 +218,36 @@ internal class OnnxBatchSegmenter(private val context: Context) : Closeable {
             remaining.removeAll { iou(bb, lbBoxes.getValue(it)) >= VisionConstants.SEG_NMS_IOU }
         }
 
-        val boxes = kept.map { a ->
-            val lbb = lbBoxes.getValue(a)
-            doubleArrayOf(
-                ((lbb[0] - lb.padX) / lb.gain).coerceIn(0.0, imgW.toDouble()),
-                ((lbb[1] - lb.padY) / lb.gain).coerceIn(0.0, imgH.toDouble()),
-                ((lbb[2] - lb.padX) / lb.gain).coerceIn(0.0, imgW.toDouble()),
-                ((lbb[3] - lb.padY) / lb.gain).coerceIn(0.0, imgH.toDouble()),
-            )
-        }
-
-        val cachedMasks = HashMap<Int, Pair<Rect, Mat>>()
         val fish = ArrayList<SegFish>()
         try {
-            val filtered = filterGiantBlobs(boxes, imgW, imgH) { i ->
-                val box = boxes[i]
+            for (a in kept.take(VisionConstants.MAX_BATCH_FISH)) {
+                val lbb = lbBoxes.getValue(a)
+                val box = doubleArrayOf(
+                    ((lbb[0] - lb.padX) / lb.gain).coerceIn(0.0, imgW.toDouble()),
+                    ((lbb[1] - lb.padY) / lb.gain).coerceIn(0.0, imgH.toDouble()),
+                    ((lbb[2] - lb.padX) / lb.gain).coerceIn(0.0, imgW.toDouble()),
+                    ((lbb[3] - lb.padY) / lb.gain).coerceIn(0.0, imgH.toDouble()),
+                )
                 val rect = cropRect(box, imgW, imgH)
-                if (rect.width <= 0 || rect.height <= 0) {
-                    0
-                } else {
-                    val mask = cropMask(preds, protos, kept[i], lb, rect, box)
-                    var maskOwned = false
-                    try {
-                        val fg = Core.countNonZero(mask)
-                        if (fg.toDouble() / boxArea(box) >= VisionConstants.GIANT_BLOB_FILL_RATIO) {
-                            val prev = cachedMasks.put(i, Pair(rect, mask))
-                            maskOwned = true
-                            prev?.second?.release()
-                        }
-                        fg
-                    } finally {
-                        if (!maskOwned) mask.release()
-                    }
+                if (rect.width <= 0 || rect.height <= 0) continue
+                val mask = cropMask(preds, protos, a, lb, rect, box)
+                val empty = try {
+                    Core.countNonZero(mask) == 0
+                } catch (exc: Throwable) {
+                    mask.release()
+                    throw exc
                 }
+                if (empty) {
+                    mask.release()
+                    continue
+                }
+                fish.add(SegFish(box, preds[scoreRow + a].toDouble(), rect, mask))
             }
-
-            for (i in filtered.take(VisionConstants.MAX_BATCH_FISH)) {
-                val a = kept[i]
-                val box = boxes[i]
-                val cached = cachedMasks.remove(i)
-                val rect: Rect
-                val mask: Mat
-                if (cached != null) {
-                    rect = cached.first
-                    mask = cached.second
-                } else {
-                    rect = cropRect(box, imgW, imgH)
-                    if (rect.width <= 0 || rect.height <= 0) continue
-                    mask = cropMask(preds, protos, a, lb, rect, box)
-                }
-                var transferred = false
-                try {
-                    if (Core.countNonZero(mask) == 0) continue
-                    fish.add(SegFish(box, preds[scoreRow + a].toDouble(), rect, mask))
-                    transferred = true
-                } finally {
-                    if (!transferred) mask.release()
-                }
-            }
-            return SegOutput(fish, filtered.size)
         } catch (exc: Throwable) {
             for (f in fish) f.cropMask.release()
             throw exc
-        } finally {
-            for ((_, m) in cachedMasks.values) m.release()
-            cachedMasks.clear()
         }
+        return SegOutput(fish, kept.size)
     }
 
     /** Mask of one fish at crop size (CV_8U 0/255); see `crop_mask_logits()` in export_seg_onnx.py. */
@@ -304,23 +267,20 @@ internal class OnnxBatchSegmenter(private val context: Context) : Closeable {
             for (i in 0 until plane) logits[i] += c * protos[base + i]
         }
 
-        // Allocate every Mat inside the try so any allocation failure still releases earlier Mats.
-        var logitMat: Mat? = null
-        var affine: Mat? = null
-        var sampled: Mat? = null
-        var binary: Mat? = null
-        var mask8: Mat? = null
-        var keep: Mat? = null
-        var out: Mat? = null
+        // Every Mat starts empty before the try and is sized inside it, so a failed allocation still
+        // releases the ones already created.
+        val logitMat = Mat()
+        val affine = Mat()
+        val sampled = Mat()
+        val binary = Mat()
+        val mask8 = Mat()
+        val keep = Mat()
+        val out = Mat()
         try {
-            logitMat = Mat(protoH, protoW, CvType.CV_32F)
-            affine = Mat(2, 3, CvType.CV_64F)
-            sampled = Mat()
-            binary = Mat()
-            mask8 = Mat()
-            keep = Mat(rect.height, rect.width, CvType.CV_8U)
-            out = Mat()
-            keep.setTo(Scalar(0.0)).release()
+            logitMat.create(protoH, protoW, CvType.CV_32F)
+            affine.create(2, 3, CvType.CV_64F)
+            keep.create(rect.height, rect.width, CvType.CV_8U)
+            keep.setTo(Scalar(0.0))
             logitMat.put(0, 0, logits)
             val toProto = protoW.toDouble() / VisionConstants.IMGSZ
             val s = lb.gain * toProto
@@ -343,7 +303,7 @@ internal class OnnxBatchSegmenter(private val context: Context) : Closeable {
             if (bx1 > bx0 && by1 > by0) {
                 val inside = keep.submat(by0, by1, bx0, bx1)
                 try {
-                    inside.setTo(Scalar(255.0)).release()
+                    inside.setTo(Scalar(255.0))
                 } finally {
                     inside.release()
                 }
@@ -351,15 +311,15 @@ internal class OnnxBatchSegmenter(private val context: Context) : Closeable {
             Core.bitwise_and(mask8, keep, out)
             return out
         } catch (exc: Throwable) {
-            out?.release()
+            out.release()
             throw exc
         } finally {
-            keep?.release()
-            mask8?.release()
-            binary?.release()
-            sampled?.release()
-            affine?.release()
-            logitMat?.release()
+            keep.release()
+            mask8.release()
+            binary.release()
+            sampled.release()
+            affine.release()
+            logitMat.release()
         }
     }
 
@@ -393,64 +353,6 @@ internal class OnnxBatchSegmenter(private val context: Context) : Closeable {
                 available = false
                 initialized = true
             }
-        }
-    }
-
-    companion object {
-        internal fun boxArea(box: DoubleArray): Double =
-            max(0.0, box[2] - box[0]) * max(0.0, box[3] - box[1])
-
-        internal fun interArea(a: DoubleArray, b: DoubleArray): Double =
-            max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
-
-        /**
-         * Returns indices of post-NMS detections passing the giant-blob sanity guard, applied
-         * before the MAX_BATCH_FISH cap. Mirrors `filter_giant_blobs()` in segmentation.py and
-         * scripts/export_seg_onnx.py.
-         */
-        internal fun filterGiantBlobs(
-            boxes: List<DoubleArray>,
-            imgW: Int,
-            imgH: Int,
-            maskForegroundPixels: (Int) -> Int,
-        ): List<Int> {
-            val n = boxes.size
-            val imgArea = imgW.toDouble() * imgH.toDouble()
-            val areas = DoubleArray(n) { boxArea(boxes[it]) }
-            val kept = ArrayList<Int>(n)
-            for (i in 0 until n) {
-                val areaM = areas[i]
-                val boxM = boxes[i]
-                var contained = 0
-                var mergedWrap = false
-                for (j in 0 until n) {
-                    if (j == i) continue
-                    val areaS = areas[j]
-                    if (areaS > 0.0 && areaS < areaM) {
-                        if (interArea(boxes[j], boxM) / areaS >= VisionConstants.GIANT_BLOB_CONTAIN_RATIO) {
-                            contained++
-                            if (contained >= VisionConstants.GIANT_BLOB_MIN_CONTAINED) {
-                                mergedWrap = true
-                                break
-                            }
-                        }
-                    }
-                }
-                if (mergedWrap) continue
-                if (
-                    n >= VisionConstants.GIANT_BLOB_MIN_DETECTIONS &&
-                    imgArea > 0.0 &&
-                    areaM > 0.0 &&
-                    areaM / imgArea > VisionConstants.GIANT_BLOB_AREA_RATIO
-                ) {
-                    val fgPixels = maskForegroundPixels(i)
-                    if (fgPixels.toDouble() / areaM < VisionConstants.GIANT_BLOB_FILL_RATIO) {
-                        continue
-                    }
-                }
-                kept.add(i)
-            }
-            return kept
         }
     }
 }

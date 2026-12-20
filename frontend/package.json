@@ -1,9 +1,9 @@
 {
   "name": "tilapiers-frontend",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.1.1",
   "aquascan": {
-    "versionCode": 5
+    "versionCode": 6
   },
   "type": "module",
   "scripts": {

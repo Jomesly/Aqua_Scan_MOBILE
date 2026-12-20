@@ -49,12 +49,6 @@ internal object VisionConstants {
     const val SEG_PAD_VALUE = 114.0
     const val MAX_BATCH_FISH = 50
     const val CROP_PAD = 0.06
-    // Giant-blob sanity guard (matches backend/tilapiers/vision/segmentation.py & scripts/export_seg_onnx.py).
-    const val GIANT_BLOB_MIN_CONTAINED = 2
-    const val GIANT_BLOB_CONTAIN_RATIO = 0.80
-    const val GIANT_BLOB_MIN_DETECTIONS = 2
-    const val GIANT_BLOB_AREA_RATIO = 0.35
-    const val GIANT_BLOB_FILL_RATIO = 0.45
 
     // Batch mode identifies and counts tilapia only; lesion screening stays in single-fish mode.
     const val BATCH_CLASS = "Tilapia"
@@ -155,7 +149,7 @@ internal class SegFish(
     val cropMask: org.opencv.core.Mat,
 )
 
-/** Segmenter output; [close] releases every crop mask. [foundBeforeCap] counts boxes after NMS and the giant-blob guard, before the 50 cap. */
+/** Segmenter output; [close] releases every crop mask. [foundBeforeCap] counts boxes after NMS, before the 50 cap. */
 internal class SegOutput(val fish: List<SegFish>, val foundBeforeCap: Int) : java.io.Closeable {
     override fun close() {
         for (f in fish) f.cropMask.release()

@@ -6,15 +6,6 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ANDROID_CONSTANTS = "frontend/android/app/src/main/java/com/aquascan/mobile/vision/VisionModels.kt"
-BACKEND_SEGMENTATION = "backend/tilapiers/vision/segmentation.py"
-REFERENCE_SEGMENTATION = "scripts/export_seg_onnx.py"
-
-
-def assert_constants(expected, definitions):
-    for path, definition in definitions:
-        source = (REPO_ROOT / path).read_text(encoding="utf-8")
-        values = re.findall(rf"^[ \t]*{definition}\s*=\s*(\d+(?:\.\d+)?)[fF]?\b", source, re.MULTILINE)
-        assert [float(value) for value in values] == [expected], (path, definition)
 
 
 @pytest.mark.parametrize(("expected", "definitions"), [
@@ -38,19 +29,7 @@ def assert_constants(expected, definitions):
     ], id="single-fish-nms-iou"),
 ])
 def test_vision_thresholds_across_layers(expected, definitions):
-    assert_constants(expected, definitions)
-
-
-@pytest.mark.parametrize(("name", "expected"), [
-    ("GIANT_BLOB_MIN_CONTAINED", 2),
-    ("GIANT_BLOB_CONTAIN_RATIO", 0.80),
-    ("GIANT_BLOB_MIN_DETECTIONS", 2),
-    ("GIANT_BLOB_AREA_RATIO", 0.35),
-    ("GIANT_BLOB_FILL_RATIO", 0.45),
-])
-def test_giant_blob_constants_across_layers(name, expected):
-    assert_constants(expected, [
-        (ANDROID_CONSTANTS, rf"const val {name}"),
-        (BACKEND_SEGMENTATION, name),
-        (REFERENCE_SEGMENTATION, name),
-    ])
+    for path, definition in definitions:
+        source = (REPO_ROOT / path).read_text(encoding="utf-8")
+        values = re.findall(rf"^[ \t]*{definition}\s*=\s*(\d+\.\d+)[fF]?\b", source, re.MULTILINE)
+        assert [float(value) for value in values] == [expected], (path, definition)

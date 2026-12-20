@@ -35,12 +35,6 @@ PAD_VALUE = 114
 NUM_COEFFS = 32
 MIN_BOX_IOU = 0.85
 MIN_MASK_IOU = 0.80
-# Giant-blob sanity guard (matches OnnxBatchSegmenter.kt & backend/tilapiers/vision/segmentation.py).
-GIANT_BLOB_MIN_CONTAINED = 2
-GIANT_BLOB_CONTAIN_RATIO = 0.80
-GIANT_BLOB_MIN_DETECTIONS = 2
-GIANT_BLOB_AREA_RATIO = 0.35
-GIANT_BLOB_FILL_RATIO = 0.45
 
 
 def letterbox_bgr(img_bgr: np.ndarray, size: int = IMGSZ):
@@ -63,61 +57,12 @@ def letterbox(img_bgr: np.ndarray, size: int = IMGSZ):
     return np.transpose(rgb, (2, 0, 1))[None, ...], gain, pad_x, pad_y
 
 
-def box_area(box) -> float:
-    return max(0.0, float(box[2]) - float(box[0])) * max(0.0, float(box[3]) - float(box[1]))
-
-
-def inter_area(a, b) -> float:
-    ix = max(0.0, min(float(a[2]), float(b[2])) - max(float(a[0]), float(b[0])))
-    iy = max(0.0, min(float(a[3]), float(b[3])) - max(float(a[1]), float(b[1])))
-    return ix * iy
-
-
 def iou_xyxy(a, b) -> float:
-    inter = inter_area(a, b)
-    union = box_area(a) + box_area(b) - inter
+    ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
+    ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    union = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1]) + max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1]) - inter
     return inter / union if union > 0 else 0.0
-
-
-def filter_giant_blobs(boxes, img_hw, mask_fg_fn):
-    """Return indices of post-NMS detections passing the giant-blob sanity guard.
-
-    Applied right after NMS and before the MAX_FISH cap. Drops any detection M if:
-      (a) Merged-blob wrap: >= 2 other smaller detections have >= 80% of their box area inside M.
-      (b) Hollow oversized wrap: >= 2 detections survive NMS, M's box covers > 35% of image area,
-          and its mask fill ratio (maskForegroundPixels / boxAreaPixels) is < 0.45.
-
-    `mask_fg_fn(idx)` is called lazily only when rule (b) requires a fill check.
-    """
-    n = len(boxes)
-    img_h, img_w = img_hw
-    img_area = float(img_w) * float(img_h)
-    areas = [box_area(b) for b in boxes]
-    kept = []
-    for i in range(n):
-        area_m = areas[i]
-        box_m = boxes[i]
-        contained = 0
-        merged_wrap = False
-        for j in range(n):
-            if j == i:
-                continue
-            area_s = areas[j]
-            if area_s > 0.0 and area_s < area_m:
-                if inter_area(boxes[j], box_m) / area_s >= GIANT_BLOB_CONTAIN_RATIO:
-                    contained += 1
-                    if contained >= GIANT_BLOB_MIN_CONTAINED:
-                        merged_wrap = True
-                        break
-        if merged_wrap:
-            continue
-        if (n >= GIANT_BLOB_MIN_DETECTIONS and img_area > 0.0 and area_m > 0.0
-                and area_m / img_area > GIANT_BLOB_AREA_RATIO):
-            fg_pixels = mask_fg_fn(i)
-            if float(fg_pixels) / area_m < GIANT_BLOB_FILL_RATIO:
-                continue
-        kept.append(i)
-    return kept
 
 
 def crop_rect(box, img_w: int, img_h: int, pad: float = 0.06):
@@ -159,7 +104,7 @@ def decode_seg(out0, out1, gain, pad_x, pad_y, img_hw, conf=SEG_CONF, iou=NMS_IO
     """Decode YOLO11-seg outputs [1,37,8400] + [1,32,160,160] into fish (photo coordinates).
 
     Returns (fish, found_before_cap); each fish is {box, seg_conf, rect, mask} with mask at crop size.
-    found_before_cap counts boxes after NMS and the giant-blob guard; fish with an empty mask are dropped after the cap, as in Ultralytics.
+    found_before_cap counts boxes after NMS; fish with an empty mask are dropped after the cap, as in Ultralytics.
     """
     img_h, img_w = img_hw
     p = out0[0]
@@ -177,44 +122,17 @@ def decode_seg(out0, out1, gain, pad_x, pad_y, img_hw, conf=SEG_CONF, iou=NMS_IO
         best = cands.pop(0)
         kept.append(best)
         cands = [c for c in cands if iou_xyxy(best[0], c[0]) < iou]
-    boxes = [
-        [min(max((lb[0] - pad_x) / gain, 0.0), float(img_w)),
-         min(max((lb[1] - pad_y) / gain, 0.0), float(img_h)),
-         min(max((lb[2] - pad_x) / gain, 0.0), float(img_w)),
-         min(max((lb[3] - pad_y) / gain, 0.0), float(img_h))]
-        for lb, _, _ in kept
-    ]
-    cached_masks = {}
-
-    def mask_fg(i: int) -> int:
-        box = boxes[i]
-        rect = crop_rect(box, img_w, img_h)
-        if not rect[2] or not rect[3]:
-            return 0
-        _, _, a = kept[i]
-        mask = crop_mask_logits(p[5:, a], out1[0], gain, pad_x, pad_y, rect, box)
-        fg = int(np.count_nonzero(mask))
-        if float(fg) / box_area(box) >= GIANT_BLOB_FILL_RATIO:
-            cached_masks[i] = (rect, mask)
-        return fg
-
-    filtered = filter_giant_blobs(boxes, (img_h, img_w), mask_fg)
-    found = len(filtered)
+    found = len(kept)
     fish = []
-    for i in filtered[:max_det]:
-        _, score, a = kept[i]
-        box = boxes[i]
-        cached = cached_masks.pop(i, None)
-        if cached is not None:
-            rect, mask = cached
-        else:
-            rect = crop_rect(box, img_w, img_h)
-            mask = crop_mask_logits(p[5:, a], out1[0], gain, pad_x, pad_y, rect, box) if rect[2] and rect[3] else None
+    for lb, score, a in kept[:max_det]:
+        box = [min(max((lb[0] - pad_x) / gain, 0.0), img_w), min(max((lb[1] - pad_y) / gain, 0.0), img_h),
+               min(max((lb[2] - pad_x) / gain, 0.0), img_w), min(max((lb[3] - pad_y) / gain, 0.0), img_h)]
+        rect = crop_rect(box, img_w, img_h)
+        mask = crop_mask_logits(p[5:, a], out1[0], gain, pad_x, pad_y, rect, box) if rect[2] and rect[3] else None
         # Ultralytics SegmentationPredictor keeps only predictions whose mask is non-empty.
         if mask is None or not mask.any():
             continue
         fish.append({"box": box, "seg_conf": score, "rect": rect, "mask": mask})
-    cached_masks.clear()
     return fish, found
 
 
@@ -281,22 +199,21 @@ def full_mask(f, img_hw) -> np.ndarray:
     return out
 
 
-def pytorch_fish(model, img, conf=SEG_CONF):
+def pytorch_fish(model, img):
     """PyTorch predict on the same 640x640 letterbox the phone feeds ONNX, mapped back to photo coordinates."""
     padded, gain, pad_x, pad_y = letterbox_bgr(img)
     h, w = img.shape[:2]
-    res = model.predict(padded, conf=conf, iou=NMS_IOU, max_det=PRE_NMS_MAX, imgsz=IMGSZ, retina_masks=True,
+    res = model.predict(padded, conf=SEG_CONF, iou=NMS_IOU, max_det=MAX_FISH, imgsz=IMGSZ, retina_masks=True,
                         verbose=False)[0]
     if res.boxes is None or not len(res.boxes):
         return [], []
-    boxes = [[min(max((b[0] - pad_x) / gain, 0.0), float(w)), min(max((b[1] - pad_y) / gain, 0.0), float(h)),
-              min(max((b[2] - pad_x) / gain, 0.0), float(w)), min(max((b[3] - pad_y) / gain, 0.0), float(h))]
+    boxes = [[min(max((b[0] - pad_x) / gain, 0.0), w), min(max((b[1] - pad_y) / gain, 0.0), h),
+              min(max((b[2] - pad_x) / gain, 0.0), w), min(max((b[3] - pad_y) / gain, 0.0), h)]
              for b in res.boxes.xyxy.cpu().numpy().tolist()]
     nw, nh = int(round(w * gain)), int(round(h * gain))
     masks = [cv2.resize(m[int(pad_y):int(pad_y) + nh, int(pad_x):int(pad_x) + nw].astype(np.uint8), (w, h),
                         interpolation=cv2.INTER_NEAREST) > 0 for m in res.masks.data.cpu().numpy() > 0.5]
-    filtered = filter_giant_blobs(boxes, (h, w), lambda i: int(np.count_nonzero(masks[i])))[:MAX_FISH]
-    return [boxes[i] for i in filtered], [masks[i] for i in filtered]
+    return boxes, masks
 
 
 def match_pairs(boxes_a, boxes_b):
