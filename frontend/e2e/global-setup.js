@@ -88,7 +88,7 @@ async function seedDraft() {
   const api = await request.newContext({ baseURL: demoURL });
   try {
     await loginDemo(api);
-    const { id } = await apiJSON(api, 'post', '/rounds', { data: { pond_id: 1 } });
+    const { id } = await apiJSON(api, 'post', '/rounds', { data: { pond_id: 1, capture_mode: 'single' } });
     const fish = await apiJSON(api, 'post', `/rounds/${id}/fish`, { data: {} });
     await apiJSON(api, 'post', `/fish/${fish.id}/photos/A`, {
       multipart: { file: { name: 'fish1-skin-erosion-sideA.jpg', mimeType: 'image/jpeg', buffer: await readFile(demoPhotos.A) } },

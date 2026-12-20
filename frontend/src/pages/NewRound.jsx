@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Camera, CloudSun, Fish, Images, Sun, Trees } from 'lucide-react';
+import { Camera, CloudSun, Sun, Trees } from 'lucide-react';
 import { Button, Disclosure, Empty, Field, LoadError, Loading, Notice, Segmented } from '../components/ui';
 import { DemoTag } from '../components/Status';
 import { api, useResource } from '../lib/api';
@@ -17,7 +17,7 @@ export default function NewRound() {
   const { data: ponds, error, loading, reload } = useResource('/api/ponds');
   const [form, setForm] = useState({
     pond_id: params.get('pond') ? Number(params.get('pond')) : null, sampled_at: todayIso(), days_of_culture: '',
-    fish_count_n: '', capture_condition: 'open sunlight', notes: '', capture_mode: 'single',
+    fish_count_n: '', capture_condition: 'open sunlight', notes: '', capture_mode: 'auto',
   });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
@@ -116,20 +116,10 @@ export default function NewRound() {
         </Field>
       </Disclosure>
 
-      <div className="field capture-mode">
-        <span className="label-text" id="mode-label">How will you photograph the fish?</span>
-        <Segmented name="mode" label="Capture mode" value={form.capture_mode}
-          onChange={(v) => setForm({ ...form, capture_mode: v })}
-          options={[{ value: 'single', label: 'Single fish', icon: Fish },
-            { value: 'batch', label: 'Batch photo', icon: Images }]} />
-        <p className="xs muted" id="mode-help">
-          {form.capture_mode === 'batch'
-            ? 'Batch photo: tilapia identification and counting from one photo of many fish. No lesion screening.'
-            : 'Single fish: two photos per fish, each screened for visible skin lesions, plus your weight and length.'}
-        </p>
-      </div>
-
       <div className="scan-go">
+        <p className="small muted">
+          Take or choose a photo in the next step — Aqua Scan automatically screens a single fish for lesions or counts multiple tilapia.
+        </p>
         {err && <Notice kind="error">{err}</Notice>}
         <div className="row">
           <Button type="submit" className="primary scan-start" busy={busy} icon={Camera}>Start round</Button>

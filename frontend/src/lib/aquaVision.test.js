@@ -121,3 +121,43 @@ test('createAquaVision delegates native calls and returns the exact plugin resul
     detConf: '1',
   }), result);
 });
+
+test('auto photo processing rejects a web caller', async () => {
+  const vision = createAquaVision({ isNative: () => false, plugin: {} });
+  await assert.rejects(vision.processAutoPhoto(paths), AquaVisionUnavailableError);
+});
+
+test('auto photo processing validates options before the web check', async () => {
+  const vision = createAquaVision({ isNative: () => false, plugin: {} });
+  await assert.rejects(vision.processAutoPhoto({ photoPath: '' , annotatedPath: paths.annotatedPath }), { name: 'TypeError' });
+  await assert.rejects(vision.processAutoPhoto({ ...paths, segConf: 2 }), { name: 'RangeError' });
+});
+
+test('auto photo processing dispatches normalized options on native and returns the plugin result', async () => {
+  const result = { mode: 'single', single: { ok: true } };
+  const calls = [];
+  const vision = createAquaVision({
+    isNative: () => true,
+    plugin: {
+      async processAutoPhoto(options) {
+        calls.push(options);
+        return result;
+      },
+    },
+  });
+  assert.equal(await vision.processAutoPhoto({ ...paddedPaths, detConf: '0.3', segConf: '0.8' }), result);
+  assert.equal(await vision.processAutoPhoto(paths), result);
+  assert.deepEqual(calls, [
+    { ...paths, detConf: 0.3, segConf: 0.8 },
+    { ...paths, detConf: 0.25, segConf: 0.45 },
+  ]);
+});
+
+test('auto photo processing never reaches the plugin with invalid native options', async () => {
+  const vision = createAquaVision({
+    isNative: () => true,
+    plugin: { processAutoPhoto: () => assert.fail('Invalid options must not cross the native bridge') },
+  });
+  await assert.rejects(vision.processAutoPhoto({ ...paths, detConf: 0 }), { name: 'RangeError' });
+  await assert.rejects(vision.processAutoPhoto(), { name: 'TypeError' });
+});

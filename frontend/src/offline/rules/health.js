@@ -15,7 +15,7 @@ export const INSUFFICIENT = 'Insufficient data';
 /** Batch photo rounds identify and count tilapia only: no lesion screening, so no pond health verdict. */
 export const COUNT_ONLY = 'Count only';
 export const COUNTED = 'Counted';
-export const BATCH_NOTE = 'Counted in a batch photo. Visual lesion screening is done in Single fish mode.';
+export const BATCH_NOTE = 'Counted in a batch photo. Visual lesion screening runs automatically on single-fish photos.';
 
 export const HEALTHY = 'Healthy';
 export const EROSION = 'Skin erosion';
@@ -144,17 +144,22 @@ export function pondStatus(statuses, t = DEFAULT_THRESHOLDS) {
  * Idempotent, and applied on read too, so v1.1.0 batch rounds (which screened each fish) never raise a
  * health alert either. Readiness and weights are kept as computed. Mirrors `count_only_assessment()`.
  */
-export function countOnlyAssessment(assessment) {
+export function countOnlyAssessment(assessment, captureMode = 'batch') {
   const a = { ...(assessment || {}) };
   const s = { ...(a.summary || {}) };
-  const n = Math.trunc(Number(s.n_fish) || 0);
+  const n = Math.trunc(Number(
+    s.tilapia_count !== undefined && s.tilapia_count !== null && captureMode === 'auto'
+      ? s.tilapia_count
+      : s.n_fish,
+  ) || 0);
   a.health = { status: COUNT_ONLY, n: 0, watch_share: null, refer_count: 0, screened_share: 0.0 };
   s.n_screened = 0;
   s.tilapia_count = n;
+  s.single_fish_count = 0;
   s.classes = Object.fromEntries(CLASSES.map((c) => [c, 0]));
   s.status_counts = { [COUNTED]: n };
   a.summary = s;
-  a.capture_mode = 'batch';
+  a.capture_mode = captureMode;
   return a;
 }
 

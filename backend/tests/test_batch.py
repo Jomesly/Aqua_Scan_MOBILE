@@ -186,7 +186,7 @@ def test_batch_tags_use_scaled_mask_centroid_and_empty_mask_falls_back(batch_ser
 
 
 def test_batch_upload_rejects_single_mode(batch_service, batch_round, jpeg):
-    round_view = batch_service.create_round(batch_round["pond_id"], {}, "operator")
+    round_view = batch_service.create_round(batch_round["pond_id"], {"capture_mode": "single"}, "operator")
     assert round_view["capture_mode"] == "single"
     with pytest.raises(Invalid, match="takes single-fish photos"):
         batch_service.upload_batch_photo(round_view["id"], jpeg)
@@ -287,7 +287,7 @@ def test_legacy_batch_snapshot_reads_as_count_only_and_is_excluded_from_agreemen
 ):
     svc = batch_service
     svc.screener = FakeScreener("Red sores", 0.92)
-    single = svc.create_round(batch_round["pond_id"], {"sampled_at": "2025-01-01"}, "operator")
+    single = svc.create_round(batch_round["pond_id"], {"sampled_at": "2025-01-01", "capture_mode": "single"}, "operator")
     fish = svc.add_fish(single["id"], {})
     ok, jpeg = cv2.imencode(".jpg", fish_photo())
     assert ok

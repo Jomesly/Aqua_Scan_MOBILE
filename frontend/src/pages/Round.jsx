@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  Camera, CheckCheck, ChevronLeft, Download, ImageOff, Loader2, Plus, RotateCcw, Ruler, Scale,
-  Trash2, TriangleAlert,
+  ArrowLeftRight, Camera, CheckCheck, ChevronLeft, Download, ImageOff, Loader2, Plus, RotateCcw,
+  Ruler, Scale, Trash2, TriangleAlert,
 } from 'lucide-react';
 import {
   ActionMenu, Button, Card, Disclosure, LoadError, Loading, ResponsiveList, useToast,
@@ -10,6 +10,7 @@ import {
 import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { ClassBadge, DemoTag, HealthBadge } from '../components/Status';
 import { RoundAssessment } from '../components/Assessment';
+import AutoCapture from '../components/AutoCapture';
 import BatchCapture, { BatchResults } from '../components/BatchCapture';
 import { BATCH_SCREENING_NOTE, formatBatchAnswer } from '../lib/batchPostProcess';
 import { api, useResource } from '../lib/api';
@@ -153,7 +154,13 @@ function Measure({ fish }) {
   );
 }
 
-function FishCapture({ fish, onChange, onDelete, onAnnounce }) {
+function isBatchFish(f, captureMode) {
+  return captureMode === 'batch' || (f.photos || []).some((p) => Boolean(p.batch));
+}
+
+function FishCapture({
+  fish, onChange, onDelete, onAnnounce, onSwitchToBatch, switchingToBatch = false, highlight = false,
+}) {
   const [vals, setVals] = useState({ scale_weight_g: fish.scale_weight_g ?? '', ruler_length_cm: fish.ruler_length_cm ?? '' });
   const [busySides, setBusySides] = useState({ A: false, B: false });
   const uploading = busySides.A || busySides.B;
@@ -169,11 +176,11 @@ function FishCapture({ fish, onChange, onDelete, onAnnounce }) {
     fish.ruler_length_cm != null && `${fmtNum(fish.ruler_length_cm)} cm`,
   ].filter(Boolean).join(' · ') || 'Scale weight, ruler length';
   return (
-    <Card id={`fish-${fish.id}`} className="fish-card" title={`Fish ${fish.code}`}
+    <Card id={`fish-${fish.id}`} className={`fish-card ${highlight ? 'is-latest' : ''}`} title={`Fish ${fish.code}`}
       actions={<ActionMenu label={`More for fish ${fish.code}`} items={[{ label: 'Remove fish', icon: Trash2, danger: true, onClick: onDelete }]} />}>
       <div className="photo-pair">
-        <PhotoSlot fish={fish} side="A" onDone={(r) => onChange(r.fish)} onBusyChange={(b) => setSideBusy('A', b)} onAnnounce={onAnnounce} />
-        <PhotoSlot fish={fish} side="B" onDone={(r) => onChange(r.fish)} onBusyChange={(b) => setSideBusy('B', b)} onAnnounce={onAnnounce} />
+        <PhotoSlot fish={fish} side="A" onDone={(r) => onChange(r.fish)} onBusyChange={(b) => setSideBusy('A', b)} onAnnounce={onAnnounce} disabled={switchingToBatch} />
+        <PhotoSlot fish={fish} side="B" onDone={(r) => onChange(r.fish)} onBusyChange={(b) => setSideBusy('B', b)} onAnnounce={onAnnounce} disabled={switchingToBatch} />
       </div>
       <PhotoChecks fish={fish} />
       {!uploading && fish.photos.some((p) => p.ok) && (
@@ -185,6 +192,13 @@ function FishCapture({ fish, onChange, onDelete, onAnnounce }) {
           </div>
           <Measure fish={fish} />
           {fish.reasons.length > 0 && <ul className="reasons">{fish.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+        </div>
+      )}
+      {onSwitchToBatch && (
+        <div className="row wrap gap-s mode-switch-row">
+          <Button className="sm ghost" icon={ArrowLeftRight} busy={switchingToBatch} disabled={uploading} onClick={onSwitchToBatch}>
+            Multiple fish? Count as batch
+          </Button>
         </div>
       )}
       <Disclosure card={false} className="manual" summary="Manual measurements (optional)" meta={manualMeta}>
@@ -229,13 +243,25 @@ function Capture({ round, reload, setRound }) {
     await api.del(`/api/fish/${f.id}`);
     reload();
   };
+  const autoMode = round.capture_mode === 'auto';
+  const batchMode = round.capture_mode === 'batch';
+  const singleFish = round.fish.filter((f) => !isBatchFish(f, round.capture_mode));
+  const batchFishCount = round.fish.length - singleFish.length;
+  const batches = round.batches || [];
+  const hasAnyCaptured = round.fish.length > 0 || batches.length > 0;
+
   const complete = async () => {
-    const missing = round.fish.filter((f) => !f.photos.some((p) => p.ok)).length;
-    const msg = round.capture_mode === 'batch'
-      ? `Complete this round? The count of ${formatBatchAnswer({ fish_count: round.fish.length })} will be saved and the round can no longer be edited.`
-      : missing
-        ? `${missing} fish have no accepted photo and will count as not screened. Complete the round anyway?`
-        : 'Complete this round? The statuses will be saved and the round can no longer be edited.';
+    const missing = singleFish.filter((f) => !f.photos.some((p) => p.ok)).length;
+    let msg;
+    if (batchMode || (autoMode && singleFish.length === 0 && batchFishCount > 0)) {
+      msg = `Complete this round? The count of ${formatBatchAnswer({ fish_count: round.fish.length })} will be saved and the round can no longer be edited.`;
+    } else if (missing) {
+      msg = `${missing} fish have no accepted photo and will count as not screened. Complete the round anyway?`;
+    } else if (autoMode && batchFishCount > 0) {
+      msg = `Complete this round? The screening statuses (${singleFish.length} single fish) and batch count (${formatBatchAnswer({ fish_count: batchFishCount })}) will be saved and the round can no longer be edited.`;
+    } else {
+      msg = 'Complete this round? The statuses will be saved and the round can no longer be edited.';
+    }
     if (!window.confirm(msg)) return;
     setBusy('done');
     try {
@@ -250,7 +276,6 @@ function Capture({ round, reload, setRound }) {
     navigate(`/ponds/${round.pond_id}`);
   };
   const okCount = round.fish.filter((f) => f.photos.some((p) => p.ok)).length;
-  const batchMode = round.capture_mode === 'batch';
 
   return (
     <div className="stack capture">
@@ -264,7 +289,26 @@ function Capture({ round, reload, setRound }) {
       <p className="steps-compact">Step 2 of 3 · Photograph and weigh</p>
       <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
 
-      {batchMode ? (
+      {autoMode ? (
+        <AutoCapture
+          round={round}
+          singleFish={singleFish}
+          onRound={setRound}
+          onAnnounce={setAnnouncement}
+          renderSingleFish={(f, extra) => (
+            <FishCapture
+              key={f.id}
+              fish={f}
+              onChange={replaceFish}
+              onDelete={() => removeFish(f)}
+              onAnnounce={setAnnouncement}
+              highlight={extra.highlight}
+              onSwitchToBatch={extra.onSwitchToBatch}
+              switchingToBatch={extra.switchingToBatch}
+            />
+          )}
+        />
+      ) : batchMode ? (
         <BatchCapture round={round} onRound={setRound} onAnnounce={setAnnouncement} />
       ) : (
         <>
@@ -288,15 +332,30 @@ function Capture({ round, reload, setRound }) {
           <p className="batch-answer">Round total: {formatBatchAnswer({ fish_count: round.fish.length })}</p>
           <p className="small muted">{BATCH_SCREENING_NOTE}</p>
         </section>
+      ) : autoMode ? (
+        <>
+          {batchFishCount > 0 && (
+            <section className="card batch-summary" aria-label="Round tilapia count">
+              <p className="batch-answer">Batch total: {formatBatchAnswer({ fish_count: batchFishCount })}</p>
+              <p className="small muted">{BATCH_SCREENING_NOTE}</p>
+            </section>
+          )}
+          {singleFish.length > 0 && (
+            <Disclosure summary="Live preview of the round statuses">
+              <RoundAssessment a={round.assessment} live />
+            </Disclosure>
+          )}
+        </>
       ) : (
         <Disclosure summary="Live preview of the round statuses">
           <RoundAssessment a={round.assessment} live />
         </Disclosure>
       )}
       <div className="sticky-actions capture-bar">
-        {batchMode ? null : <Button className="primary" icon={Plus} busy={busy === 'add'} onClick={addFish}>Add fish</Button>}
-        <Button icon={CheckCheck} busy={busy === 'done'} onClick={complete} disabled={!round.fish.length}>
-          <span>Finish<span className="hide-xs"> round</span></span> <span className="count">{okCount}/{round.fish.length}</span>
+        {(batchMode || autoMode) ? null : <Button className="primary" icon={Plus} busy={busy === 'add'} onClick={addFish}>Add fish</Button>}
+        <Button className={autoMode ? 'primary' : ''} icon={CheckCheck} busy={busy === 'done'} onClick={complete} disabled={!hasAnyCaptured}>
+          <span>Finish<span className="hide-xs"> round</span></span>
+          {round.fish.length > 0 && <span className="count">{autoMode ? round.fish.length : `${okCount}/${round.fish.length}`}</span>}
         </Button>
         <ActionMenu label="More round actions" placement="up"
           items={[{ label: 'Discard draft round', icon: Trash2, danger: true, onClick: discard }]} />
@@ -436,6 +495,38 @@ function Results({ round, reload }) {
       </div>
     );
   }
+  const singleFish = round.fish.filter((f) => !isBatchFish(f, round.capture_mode));
+  const hasBatches = (round.batches || []).length > 0;
+  if (round.capture_mode === 'auto') {
+    if (singleFish.length === 0 && hasBatches) {
+      return (
+        <div className="stack">
+          <BatchResults round={round} />
+        </div>
+      );
+    }
+    return (
+      <div className="stack">
+        <RoundAssessment a={round.assessment} />
+        {hasBatches && <BatchResults round={round} />}
+        <Card
+          title="Sampled fish"
+          flush
+          hint="Screening flags visible defects only. It does not name a disease and is not a diagnosis. Optionally record your check of any fish to compare against the system in Results & accuracy."
+        >
+          <ResponsiveList
+            label="Sampled fish"
+            items={singleFish}
+            getKey={(f) => f.id}
+            renderTable={() => <FishTable fish={singleFish} reload={reload} />}
+            renderCard={(f) => <FishRow f={f} reload={reload} />}
+            empty={<p className="card-pad muted">No single-fish photos in this round.</p>}
+          />
+        </Card>
+        {singleFish.length > 0 && <TechAssessment round={round} onSaved={reload} />}
+      </div>
+    );
+  }
   return (
     <div className="stack">
       <RoundAssessment a={round.assessment} />
@@ -469,6 +560,19 @@ export default function Round() {
   const setRound = (r) => setLocal(r);
   const editing = round.status === 'draft';
 
+  const singleCount = round.fish.filter((f) => !isBatchFish(f, round.capture_mode)).length;
+  const batchCount = round.fish.length - singleCount;
+  let countSummary;
+  if (round.capture_mode === 'batch') {
+    countSummary = `Batch photo · ${formatBatchAnswer({ fish_count: round.fish.length })}`;
+  } else if (round.capture_mode === 'auto' && batchCount > 0 && singleCount > 0) {
+    countSummary = `${singleCount} single fish · ${formatBatchAnswer({ fish_count: batchCount })}`;
+  } else if (round.capture_mode === 'auto' && batchCount > 0) {
+    countSummary = formatBatchAnswer({ fish_count: batchCount });
+  } else {
+    countSummary = `${round.fish.length} fish`;
+  }
+
   return (
     <div className="stack">
       <Link to={`/ponds/${round.pond_id}`} className="back-link"><ChevronLeft size={18} aria-hidden="true" />{round.pond_name}</Link>
@@ -479,8 +583,7 @@ export default function Round() {
             {round.source === 'demo' && <DemoTag />}
           </span>
           <h1>{round.pond_name}, {fmtDate(round.sampled_at)}</h1>
-          <p>Day {fmtNum(round.days_of_culture, 0)} of culture · {round.capture_mode === 'batch'
-            ? `Batch photo · ${formatBatchAnswer({ fish_count: round.fish.length })}` : `${round.fish.length} fish`}
+          <p>Day {fmtNum(round.days_of_culture, 0)} of culture · {countSummary}
             {round.capture_condition ? ` · ${round.capture_condition}` : ''}{round.created_by ? ` · by ${round.created_by}` : ''}</p>
         </div>
         {!editing && (

@@ -33,41 +33,49 @@ internal object VisionPipeline {
     ): PipelineResult {
         val img = loadBgrWithExif(photoFile)
         try {
-            // No sampling board: quality problems are notes and the whole photo is screened.
             val q = assessQuality(img)
-            val reasons = ArrayList<String>()
-            for (r in q.reasons) reasons.add("Quality note: $r")
-
-            val dets: List<Detection> = if (!screener.isAvailable()) {
-                reasons.add("Screening model unavailable: fish not screened.")
-                emptyList()
-            } else {
-                val predicted = screener.predict(img, detConf)
-                if (predicted.isEmpty()) {
-                    val pct = (detConf * 100.0).roundToInt()
-                    reasons.add("No fish class above the detection threshold ($pct%): fish not screened.")
-                }
-                predicted
-            }
-
-            // Defect wins over Healthy (paper Step 10).
-            val disease = dets.filter { it.cls != VisionConstants.HEALTHY }
-            val best = (disease.ifEmpty { dets }).maxByOrNull { it.conf }
-            val top = best?.let { TopDetection(cls = it.cls, conf = it.conf) }
-
-            val annotated = annotateAndSave(img, dets, best, annotatedFile)
-
-            return PipelineResult(
-                ok = true,
-                reasons = reasons,
-                quality = q,
-                detections = dets,
-                top = top,
-                annotated = annotated,
-            )
+            val screenerAvailable = screener.isAvailable()
+            val dets = if (screenerAvailable) screener.predict(img, detConf) else emptyList()
+            return finishSinglePhoto(img, q, dets, screenerAvailable, detConf, annotatedFile)
         } finally {
             img.release()
         }
+    }
+
+    internal fun finishSinglePhoto(
+        img: Mat,
+        q: QualityResult,
+        dets: List<Detection>,
+        screenerAvailable: Boolean,
+        detConf: Double,
+        annotatedFile: File,
+    ): PipelineResult {
+        // No sampling board: quality problems are notes and the whole photo is screened.
+        val reasons = ArrayList<String>()
+        for (r in q.reasons) reasons.add("Quality note: $r")
+
+        if (!screenerAvailable) {
+            reasons.add("Screening model unavailable: fish not screened.")
+        } else if (dets.isEmpty()) {
+            val pct = (detConf * 100.0).roundToInt()
+            reasons.add("No fish class above the detection threshold ($pct%): fish not screened.")
+        }
+
+        // Defect wins over Healthy (paper Step 10).
+        val disease = dets.filter { it.cls != VisionConstants.HEALTHY }
+        val best = (disease.ifEmpty { dets }).maxByOrNull { it.conf }
+        val top = best?.let { TopDetection(cls = it.cls, conf = it.conf) }
+
+        val annotated = annotateAndSave(img, dets, best, annotatedFile)
+
+        return PipelineResult(
+            ok = true,
+            reasons = reasons,
+            quality = q,
+            detections = dets,
+            top = top,
+            annotated = annotated,
+        )
     }
 
     internal fun loadBgrWithExif(file: File): Mat {

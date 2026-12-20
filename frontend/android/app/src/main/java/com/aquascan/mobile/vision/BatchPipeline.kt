@@ -44,32 +44,44 @@ internal object BatchPipeline {
             }
 
             segmenter.segment(img, segConf).use { seg ->
-                val segPct = (segConf * 100.0).roundToInt()
-                if (seg.fish.isEmpty()) {
-                    reasons.add("No tilapia found above the batch threshold ($segPct%): spread the fish out on a plain surface and retake.")
-                }
-                if (seg.foundBeforeCap > VisionConstants.MAX_BATCH_FISH) {
-                    reasons.add("Showing the ${VisionConstants.MAX_BATCH_FISH} clearest fish of ${seg.foundBeforeCap} found.")
-                }
-
-                val counted = readingOrder(seg.fish, img.rows()).mapIndexed { i, f -> Counted(f, i + 1) }
-                val annotated = annotateAndSave(img, counted, annotatedFile)
-                val fish = counted.map { c ->
-                    val conf = VisionConstants.roundTo(c.fish.segConf, 4)
-                    BatchFish(
-                        index = c.index,
-                        box = DoubleArray(4) { k -> VisionConstants.roundTo(c.fish.box[k], 1) },
-                        segConf = conf,
-                        cls = VisionConstants.BATCH_CLASS,
-                        conf = conf,
-                        status = VisionConstants.STATUS_COUNTED,
-                    )
-                }
-                return BatchResult(ok = true, reasons = reasons, quality = q, fish = fish, annotated = annotated)
+                return finishBatchPhoto(img, q, seg, segConf, annotatedFile)
             }
         } finally {
             img.release()
         }
+    }
+
+    internal fun finishBatchPhoto(
+        img: Mat,
+        q: QualityResult,
+        seg: SegOutput,
+        segConf: Double,
+        annotatedFile: File,
+    ): BatchResult {
+        val reasons = ArrayList<String>()
+        for (r in q.reasons) reasons.add("Quality note: $r")
+        val segPct = (segConf * 100.0).roundToInt()
+        if (seg.fish.isEmpty()) {
+            reasons.add("No tilapia found above the batch threshold ($segPct%): spread the fish out on a plain surface and retake.")
+        }
+        if (seg.foundBeforeCap > VisionConstants.MAX_BATCH_FISH) {
+            reasons.add("Showing the ${VisionConstants.MAX_BATCH_FISH} clearest fish of ${seg.foundBeforeCap} found.")
+        }
+
+        val counted = readingOrder(seg.fish, img.rows()).mapIndexed { i, f -> Counted(f, i + 1) }
+        val annotated = annotateAndSave(img, counted, annotatedFile)
+        val fish = counted.map { c ->
+            val conf = VisionConstants.roundTo(c.fish.segConf, 4)
+            BatchFish(
+                index = c.index,
+                box = DoubleArray(4) { k -> VisionConstants.roundTo(c.fish.box[k], 1) },
+                segConf = conf,
+                cls = VisionConstants.BATCH_CLASS,
+                conf = conf,
+                status = VisionConstants.STATUS_COUNTED,
+            )
+        }
+        return BatchResult(ok = true, reasons = reasons, quality = q, fish = fish, annotated = annotated)
     }
 
     /** Top-to-bottom in six horizontal bands, then left to right. */

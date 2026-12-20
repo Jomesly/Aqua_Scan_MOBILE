@@ -169,13 +169,13 @@ for (const { viewport, theme } of displayMatrix) {
 
     test('screens both real photos and displays manual weight, length and K after blur', async ({ app }) => {
       await setTheme(app.context(), theme);
-      const start = app.getByRole('button', { name: 'Start round' });
-      await openRoute(app, '/sample', start);
+      // New rounds are automatic; this scenario covers the legacy fixed single-fish capture UI.
+      const { id } = await apiJSON(app.request, 'post', '/rounds', { data: { pond_id: 1, capture_mode: 'single' } });
+      const empty = app.getByText('No fish yet. Add the first sampled fish.');
+      await openRoute(app, `/rounds/${id}`, empty);
       await expect(app.locator('html')).toHaveAttribute('data-theme', theme);
-      await app.locator('.pond-pick label').filter({ hasText: 'Pond 1' }).click();
-      await start.click();
-      await expect(app).toHaveURL(/\/rounds\/\d+$/);
-      await expect(app.getByText('No fish yet. Add the first sampled fish.')).toBeVisible();
+      await expect(app.getByRole('region', { name: 'Batch capture' })).toHaveCount(0);
+      await expect(app.locator('label[for="auto-photo-input"]')).toHaveCount(0);
       await app.getByRole('button', { name: 'Add fish' }).click();
       const fish = app.locator('.fish-card');
       await expect(fish.getByRole('heading', { name: 'Fish F01' })).toBeVisible();

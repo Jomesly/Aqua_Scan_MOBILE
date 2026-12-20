@@ -14,9 +14,10 @@ import {
   verifyPassword,
 } from './crypto.js';
 import { createCapacitorSqliteAdapter, OfflineDatabase } from './db.js';
-import { buildBatchPhotoPaths, buildPhotoPaths, createCapacitorPhotoStore } from './photoStore.js';
+import { buildAutoPhotoPaths, buildBatchPhotoPaths, buildPhotoPaths, createCapacitorPhotoStore } from './photoStore.js';
 import {
   DEFAULT_SEG_CONF,
+  normalizeAutoResult,
   normalizeBatchResult,
   BATCH_CLASS,
   STATUS_COUNTED,
@@ -36,6 +37,7 @@ import {
   BATCH_NOTE,
   CLASSES,
   conditionFactor,
+  COUNT_ONLY,
   COUNTED,
   countOnlyAssessment,
   EROSION,
@@ -66,7 +68,8 @@ export const OFFLINE_SESSION_TTL_S = 12 * 3600;
 const LEGACY_OFFLINE_USER_KEY = 'aquascan.offlineUserId';
 
 const SIDES = new Set(['A', 'B']);
-const CAPTURE_MODES = new Set(['single', 'batch']);
+const CAPTURE_MODES = new Set(['auto', 'single', 'batch']);
+const SINGLE_FISH_CODE_RE = /^F(\d+)$/;
 const TECH_SIGNS = new Set(['none', 'erosion', 'red_sores', 'other']);
 const HEALTH_LABELS = [NORMAL, WATCH, REFER];
 const READY_LABELS = [NOT_READY, APPROACHING, READY];
@@ -420,6 +423,28 @@ export function createLocalApi({
     return fishView(row);
   }
 
+  async function batchFishIds(roundId) {
+    const rows = await batchPhotoRows(roundId);
+    return new Set(rows.map(({ p }) => p.fish_id));
+  }
+
+  async function fishHasBatchPhoto(fishId) {
+    const photos = await db.all('SELECT result_json FROM photos WHERE fish_id = ? AND current = 1', [fishId]);
+    return photos.some((p) => Boolean(parseJsonSafe(p.result_json, {})?.batch));
+  }
+
+  async function nextSingleFishCode(roundId) {
+    const bIds = await batchFishIds(roundId);
+    const rows = await db.all('SELECT id, code FROM fish WHERE round_id = ?', [roundId]);
+    const nonBatch = rows.filter((f) => !bIds.has(f.id));
+    let maxNum = nonBatch.length;
+    for (const f of nonBatch) {
+      const m = SINGLE_FISH_CODE_RE.exec(f.code || '');
+      if (m) maxNum = Math.max(maxNum, Number(m[1]));
+    }
+    return `F${String(maxNum + 1).padStart(2, '0')}`;
+  }
+
   async function deriveFish(fishId, t = null, model = null) {
     const thresholds = t || (await getThresholds());
     const wModel = model || (await activeWeightModel());
@@ -432,7 +457,8 @@ export function createLocalApi({
     const w = predictWeight(wModel, f.length_cm, f.area_cm2);
     const k = conditionFactor(firstSet(f.scale_weight_g, w), firstSet(f.ruler_length_cm, f.length_cm));
     // Batch fish are counted, never screened.
-    const st = f.capture_mode === 'batch'
+    const isBatch = f.capture_mode === 'batch' || (await fishHasBatchPhoto(fishId));
+    const st = isBatch
       ? { status: COUNTED, reasons: [BATCH_NOTE] }
       : fishStatus(f.cls, f.conf, k, thresholds);
     await db.update('fish', fishId, {
@@ -505,9 +531,23 @@ export function createLocalApi({
     const t = await getThresholds();
     const fishRows = await db.all('SELECT * FROM fish WHERE round_id = ?', [roundId]);
     const pond = await getPond(r.pond_id);
-    const h = pondStatus(fishRows.map((f) => f.status), t);
-    const weights = fishRows.map((f) => firstSet(f.scale_weight_g, f.est_weight_g)).filter((w) => w !== null);
-    const ks = fishRows.map((f) => f.k).filter((k) => k !== null && k !== undefined);
+    const mode = r.capture_mode || 'single';
+    let batchFish;
+    let singleFish;
+    if (mode === 'batch') {
+      batchFish = fishRows;
+      singleFish = [];
+    } else {
+      const bIds = await batchFishIds(roundId);
+      batchFish = fishRows.filter((f) => bIds.has(f.id));
+      singleFish = fishRows.filter((f) => !bIds.has(f.id));
+    }
+    const pureCountOnly = mode === 'batch' || (mode === 'auto' && singleFish.length === 0 && batchFish.length > 0);
+
+    const h = pondStatus(singleFish.map((f) => f.status), t);
+    const measurePool = mode === 'batch' ? fishRows : singleFish;
+    const weights = measurePool.map((f) => firstSet(f.scale_weight_g, f.est_weight_g)).filter((w) => w !== null);
+    const ks = measurePool.map((f) => f.k).filter((k) => k !== null && k !== undefined);
     const meanK = ks.length > 0 ? roundTo(ks.reduce((a, b) => a + b, 0) / ks.length, 3) : null;
     const size = sizeStats(weights, t);
     const count = r.fish_count_n || pond.stocked_count || null;
@@ -519,15 +559,14 @@ export function createLocalApi({
       points.push([r.days_of_culture, size.mean_weight_g]);
     }
     const growth = growthTrend(points, t);
-    const batch = r.capture_mode === 'batch';
-    // A batch round has no health verdict, so readiness sees it as "no health data" (never a health review).
-    const ready = readiness(weights, meanK, r.days_of_culture, growth, batch ? INSUFFICIENT : h.status, t);
+    // Count-only rounds have no health verdict, so readiness sees them as "no health data" (never a health review).
+    const ready = readiness(weights, meanK, r.days_of_culture, growth, pureCountOnly ? INSUFFICIENT : h.status, t);
 
     const classes = {};
-    for (const c of CLASSES) classes[c] = fishRows.filter((f) => f.cls === c).length;
+    for (const c of CLASSES) classes[c] = singleFish.filter((f) => f.cls === c).length;
     const statusCounts = {};
     for (const s of [...HEALTH_LABELS, UNSCREENED]) {
-      statusCounts[s] = fishRows.filter((f) => f.status === s).length;
+      statusCounts[s] = singleFish.filter((f) => f.status === s).length;
     }
 
     const model = await activeWeightModel();
@@ -538,7 +577,9 @@ export function createLocalApi({
       growth,
       summary: {
         n_fish: fishRows.length,
-        n_screened: fishRows.filter((f) => Boolean(f.cls)).length,
+        n_screened: singleFish.filter((f) => Boolean(f.cls)).length,
+        single_fish_count: singleFish.length,
+        tilapia_count: batchFish.length,
         n_measured: weights.length,
         avg_weight_g: size.mean_weight_g,
         biomass_kg: biomass,
@@ -560,17 +601,26 @@ export function createLocalApi({
       screener: screenerInfo.name,
       computed_at: now(),
     };
-    return batch ? countOnlyAssessment(a) : a;
+    return pureCountOnly ? countOnlyAssessment(a, mode) : a;
   }
 
-  /** A stored snapshot, shown count-only for batch rounds so v1.1.0 batch rounds never raise health alerts. */
+  /** A stored snapshot, shown count-only for batch rounds or pure-batch auto rounds. */
   function assessmentOf(r, snapshotJson) {
     const a = parseJsonSafe(snapshotJson, null);
-    return a && r.capture_mode === 'batch' ? countOnlyAssessment(a) : a;
+    if (!a) return a;
+    if (r.capture_mode === 'batch') return countOnlyAssessment(a, 'batch');
+    if (r.capture_mode === 'auto') {
+      const s = a.summary || {};
+      if (a.health?.status === COUNT_ONLY || ((s.single_fish_count ?? 0) === 0 && (s.tilapia_count ?? 0) > 0)) {
+        return countOnlyAssessment(a, 'auto');
+      }
+    }
+    return a;
   }
 
   async function roundBrief(r) {
     const a = r.snapshot_json ? assessmentOf(r, r.snapshot_json) : await roundAssessment(r.id);
+    const isCountOnly = r.capture_mode === 'batch' || a.health.status === COUNT_ONLY;
     return {
       id: r.id,
       sampled_at: r.sampled_at,
@@ -585,8 +635,8 @@ export function createLocalApi({
       biomass_kg: a.summary.biomass_kg,
       n_fish: a.summary.n_fish,
       refer: a.summary.status_counts?.[REFER] ?? 0,
-      // Batch rounds carry no health verdict, not even a stored technician one (v1.1.0 rows).
-      tech_health: r.capture_mode === 'batch' ? null : (r.tech_health ?? null),
+      // Count-only rounds carry no health verdict, not even a stored technician one (v1.1.0 rows).
+      tech_health: isCountOnly ? null : (r.tech_health ?? null),
       tech_readiness: r.tech_readiness ?? null,
     };
   }
@@ -598,9 +648,9 @@ export function createLocalApi({
     const fishRows = await db.all('SELECT * FROM fish WHERE round_id = ? ORDER BY id', [roundId]);
     r.fish = [];
     for (const f of fishRows) r.fish.push(await fishView(f));
-    if (r.capture_mode === 'batch') {
-      // Batch fish are counted, never screened (v1.1.0 rows included).
-      for (const f of r.fish) {
+    for (const f of r.fish) {
+      if (r.capture_mode === 'batch' || f.photos.some((p) => Boolean(p.batch))) {
+        // Batch fish are counted, never screened (legacy v1.1.0 and auto-mode batch rows included).
         f.status = COUNTED;
         f.reasons = [BATCH_NOTE];
       }
@@ -626,9 +676,9 @@ export function createLocalApi({
     if (fishCountN !== null && (!Number.isInteger(fishCountN) || fishCountN < 0)) {
       throw new LocalApiError('Fish count must be a non-negative integer.', 400);
     }
-    const captureMode = data?.capture_mode ?? 'single';
+    const captureMode = data?.capture_mode ?? 'auto';
     if (!CAPTURE_MODES.has(captureMode)) {
-      throw new LocalApiError('Capture mode must be single or batch.', 400);
+      throw new LocalApiError('Capture mode must be auto, single, or batch.', 400);
     }
     const rid = await db.insert('rounds', {
       pond_id: pondId,
@@ -713,9 +763,7 @@ export function createLocalApi({
   async function addFish(roundId, data = {}, source = 'real') {
     const r = await roundRow(roundId);
     if (r.status !== 'draft') throw new LocalApiError('Fish can only be added to a draft round.', 400);
-    const countRow = await db.one('SELECT COUNT(*) AS n FROM fish WHERE round_id = ?', [roundId]);
-    const nextNum = (countRow?.n ?? 0) + 1;
-    const code = data?.code ? String(data.code).trim() : `F${String(nextNum).padStart(2, '0')}`;
+    const code = data?.code ? String(data.code).trim() : await nextSingleFishCode(roundId);
     if (code.length > 20) throw new LocalApiError('Fish code must be 20 characters or fewer.', 400);
 
     const scaleWeight = data?.scale_weight_g ?? null;
@@ -786,7 +834,13 @@ export function createLocalApi({
     if (r.status !== 'draft') throw new LocalApiError('A completed round cannot be edited.', 400);
     if (r.capture_mode === 'batch') {
       // A single-fish photo would screen a counted fish.
-      throw new LocalApiError('This round takes batch photos only. Use a Single fish round for lesion screening.', 400);
+      throw new LocalApiError(
+        'This round takes batch photos only. Visual lesion screening runs automatically on single-fish photos in new rounds.',
+        400,
+      );
+    }
+    if (await fishHasBatchPhoto(fishId)) {
+      throw new LocalApiError('Cannot upload a single-fish photo onto a batch-counted fish.', 400);
     }
 
     const file = typeof formDataOrFile?.get === 'function' ? formDataOrFile.get('file') : formDataOrFile;
@@ -916,39 +970,37 @@ export function createLocalApi({
     }
   }
 
-  async function uploadBatchPhoto(roundId, formDataOrFile) {
-    const r = await roundRow(roundId);
-    if (r.status !== 'draft') throw new LocalApiError('A completed round cannot be edited.', 400);
-    if (r.capture_mode !== 'batch') throw new LocalApiError('This round takes single-fish photos.', 400);
-
-    const file = typeof formDataOrFile?.get === 'function' ? formDataOrFile.get('file') : formDataOrFile;
-    if (!file) throw new LocalApiError('Photo file is required.', 400);
-    if (typeof file.size === 'number' && file.size > MAX_PHOTO_BYTES) {
-      throw new LocalApiError('Photo is larger than 20 MB.', 413);
+  async function removeUnreferencedFiles(roundId, paths) {
+    const unique = [...new Set(paths.filter(Boolean))];
+    for (const p of unique) {
+      const inUse = await db.one('SELECT 1 FROM photos WHERE path = ? OR annotated_path = ? LIMIT 1', [p, p]);
+      if (!inUse) await removePhotoFiles(roundId, p);
     }
+  }
 
-    // Batch id = upload time in ms, bumped until unique, so two uploads in the same ms never share id or files.
+  async function nextUniqueStamp(roundId) {
     const taken = new Set((await batchesOf(roundId)).map((b) => String(b.id)));
+    const existing = await db.all(
+      'SELECT p.path FROM photos p JOIN fish f ON f.id = p.fish_id WHERE f.round_id = ?',
+      [roundId],
+    );
+    const usedPaths = new Set(existing.map((row) => row.path));
     let stamp = Math.floor(now() * 1000);
-    while (taken.has(String(stamp))) stamp += 1;
-    const { rawPath, annotatedPath } = buildBatchPhotoPaths(r.id, stamp);
-    await photoStore.savePhoto(rawPath, file);
+    while (
+      taken.has(String(stamp))
+      || usedPaths.has(`uploads/round_${roundId}/batch_${stamp}.jpg`)
+      || usedPaths.has(`uploads/round_${roundId}/auto_${stamp}.jpg`)
+    ) {
+      stamp += 1;
+    }
+    return stamp;
+  }
 
+  async function persistBatchRows(roundId, result, rawPath, annotatedPath, stamp) {
+    const prior = await batchesOf(roundId);
+    const batch = { id: String(stamp), n: prior.reduce((m, b) => Math.max(m, Number(b.n) || 0), 0) + 1 };
     const fishIds = [];
-    let result;
-    let batch;
     try {
-      try {
-        result = normalizeBatchResult(await vision.processBatchPhoto({
-          photoPath: rawPath,
-          annotatedPath,
-          segConf: DEFAULT_SEG_CONF,
-        }));
-      } catch (err) {
-        throw new LocalApiError(err?.message || 'On-device batch processing failed.', 400);
-      }
-      const prior = await batchesOf(roundId);
-      batch = { id: String(stamp), n: prior.reduce((m, b) => Math.max(m, Number(b.n) || 0), 0) + 1 };
       for (const f of result.fish) {
         const fid = await db.insert('fish', {
           round_id: roundId,
@@ -976,23 +1028,282 @@ export function createLocalApi({
           // Best-effort rollback of the fish inserted for this batch.
         }
       }
+      throw err;
+    }
+    return { batch, fishIds };
+  }
+
+  async function batchResponsePayload(roundId, result, batch) {
+    const view = (await batchesOf(roundId)).find((b) => b.id === batch.id) || null;
+    return {
+      id: batch.id,
+      n: batch.n,
+      fish_count: result.fish_count,
+      fish: result.fish,
+      reasons: result.reasons,
+      quality: result.quality,
+      annotated_url: view?.annotated_url ?? null,
+      raw_url: view?.raw_url ?? null,
+    };
+  }
+
+  async function uploadBatchPhoto(roundId, formDataOrFile) {
+    const r = await roundRow(roundId);
+    if (r.status !== 'draft') throw new LocalApiError('A completed round cannot be edited.', 400);
+    if (r.capture_mode !== 'batch') throw new LocalApiError('This round takes single-fish photos.', 400);
+
+    const file = typeof formDataOrFile?.get === 'function' ? formDataOrFile.get('file') : formDataOrFile;
+    if (!file) throw new LocalApiError('Photo file is required.', 400);
+    if (typeof file.size === 'number' && file.size > MAX_PHOTO_BYTES) {
+      throw new LocalApiError('Photo is larger than 20 MB.', 413);
+    }
+
+    const stamp = await nextUniqueStamp(roundId);
+    const { rawPath, annotatedPath } = buildBatchPhotoPaths(r.id, stamp);
+    await photoStore.savePhoto(rawPath, file);
+
+    let result;
+    let persisted;
+    try {
+      try {
+        result = normalizeBatchResult(await vision.processBatchPhoto({
+          photoPath: rawPath,
+          annotatedPath,
+          segConf: DEFAULT_SEG_CONF,
+        }));
+      } catch (err) {
+        throw new LocalApiError(err?.message || 'On-device batch processing failed.', 400);
+      }
+      persisted = await persistBatchRows(roundId, result, rawPath, annotatedPath, stamp);
+    } catch (err) {
       await removePhotoFiles(roundId, rawPath, annotatedPath);
       throw err;
     }
-    if (fishIds.length === 0) await removePhotoFiles(roundId, rawPath, annotatedPath); // nothing refers to the photo
+    if (persisted.fishIds.length === 0) await removePhotoFiles(roundId, rawPath, annotatedPath);
 
-    const view = (await batchesOf(roundId)).find((b) => b.id === batch.id) || null;
     return {
-      batch: {
-        id: batch.id,
-        n: batch.n,
-        fish_count: result.fish_count,
-        fish: result.fish,
-        reasons: result.reasons,
-        quality: result.quality,
-        annotated_url: view?.annotated_url ?? null,
-        raw_url: view?.raw_url ?? null,
-      },
+      batch: await batchResponsePayload(roundId, result, persisted.batch),
+      round: await getRound(roundId),
+    };
+  }
+
+  async function uploadAutoPhoto(roundId, formDataOrFile) {
+    const r = await roundRow(roundId);
+    if (r.status !== 'draft') throw new LocalApiError('A completed round cannot be edited.', 400);
+    if (r.capture_mode !== 'auto') throw new LocalApiError('This round uses a fixed capture mode.', 400);
+
+    const file = typeof formDataOrFile?.get === 'function' ? formDataOrFile.get('file') : formDataOrFile;
+    if (!file) throw new LocalApiError('Photo file is required.', 400);
+    if (typeof file.size === 'number' && file.size > MAX_PHOTO_BYTES) {
+      throw new LocalApiError('Photo is larger than 20 MB.', 413);
+    }
+
+    const t = await getThresholds();
+    const stamp = await nextUniqueStamp(roundId);
+    const { rawPath, annotatedPath } = buildAutoPhotoPaths(r.id, stamp);
+    await photoStore.savePhoto(rawPath, file);
+
+    let singleFishId = null;
+    try {
+      let autoRes;
+      try {
+        autoRes = normalizeAutoResult(await vision.processAutoPhoto({
+          photoPath: rawPath,
+          annotatedPath,
+          detConf: t.det_conf,
+          segConf: DEFAULT_SEG_CONF,
+        }));
+      } catch (err) {
+        throw new LocalApiError(err?.message || 'On-device auto vision processing failed.', 400);
+      }
+
+      if (autoRes.mode === 'batch') {
+        const result = autoRes.batch;
+        const { batch, fishIds } = await persistBatchRows(roundId, result, rawPath, annotatedPath, stamp);
+        if (fishIds.length === 0) await removePhotoFiles(roundId, rawPath, annotatedPath);
+        return {
+          mode: 'batch',
+          batch: await batchResponsePayload(roundId, result, batch),
+          round: await getRound(roundId),
+        };
+      }
+
+      const single = autoRes.single;
+      const code = await nextSingleFishCode(roundId);
+      singleFishId = await db.insert('fish', {
+        round_id: roundId,
+        code,
+        source: 'real',
+        status: UNSCREENED,
+      });
+      await db.insert('photos', {
+        fish_id: singleFishId,
+        side: 'A',
+        path: rawPath,
+        annotated_path: single.annotated ? annotatedPath : null,
+        ok: single.ok ? 1 : 0,
+        current: 1,
+        result_json: JSON.stringify(single),
+      });
+      const fish = await reprocessFish(singleFishId);
+      return {
+        mode: 'single',
+        fish,
+        round: await getRound(roundId),
+      };
+    } catch (err) {
+      if (singleFishId !== null) {
+        try {
+          await db.run('DELETE FROM fish WHERE id = ?', [singleFishId]);
+        } catch {
+          // Best-effort rollback of single fish row.
+        }
+      }
+      await removePhotoFiles(roundId, rawPath, annotatedPath);
+      throw err;
+    }
+  }
+
+  async function switchFishToBatch(fishId) {
+    const f = await db.one('SELECT * FROM fish WHERE id = ?', [fishId]);
+    if (!f) throw new LocalApiError('Fish not found', 404);
+    const roundId = f.round_id;
+    const r = await roundRow(roundId);
+    if (r.status !== 'draft') throw new LocalApiError('A completed round cannot be edited.', 400);
+    if (r.capture_mode !== 'auto') {
+      throw new LocalApiError('Mode switching is only available in automatic capture rounds.', 400);
+    }
+    if (await fishHasBatchPhoto(fishId)) {
+      throw new LocalApiError('This fish is already part of a batch photo.', 400);
+    }
+    const sideA = await db.one(
+      "SELECT * FROM photos WHERE fish_id = ? AND side = 'A' AND current = 1 ORDER BY id DESC LIMIT 1",
+      [fishId],
+    );
+    if (!sideA || !sideA.path) {
+      throw new LocalApiError('No Side A photo found to switch to batch.', 400);
+    }
+
+    let rawBlob;
+    try {
+      rawBlob = await photoStore.readPhotoBlob(sideA.path);
+    } catch {
+      rawBlob = null;
+    }
+    if (!rawBlob) throw new LocalApiError('Saved raw photo is missing.', 400);
+
+    const stamp = await nextUniqueStamp(roundId);
+    const { rawPath, annotatedPath } = buildBatchPhotoPaths(roundId, stamp);
+    await photoStore.savePhoto(rawPath, rawBlob);
+
+    const oldPhotos = await db.all('SELECT path, annotated_path FROM photos WHERE fish_id = ?', [fishId]);
+    const oldPaths = oldPhotos.flatMap((row) => [row.path, row.annotated_path]).filter(Boolean);
+
+    let result;
+    let persisted;
+    try {
+      try {
+        result = normalizeBatchResult(await vision.processBatchPhoto({
+          photoPath: rawPath,
+          annotatedPath,
+          segConf: DEFAULT_SEG_CONF,
+        }));
+      } catch (err) {
+        throw new LocalApiError(err?.message || 'On-device batch processing failed.', 400);
+      }
+      if (result.fish_count === 0) {
+        throw new LocalApiError('No multiple tilapia found in that photo to switch to batch.', 400);
+      }
+      persisted = await persistBatchRows(roundId, result, rawPath, annotatedPath, stamp);
+    } catch (err) {
+      await removePhotoFiles(roundId, rawPath, annotatedPath);
+      throw err;
+    }
+
+    await db.run('DELETE FROM fish WHERE id = ?', [fishId]);
+    await removeUnreferencedFiles(roundId, oldPaths);
+
+    return {
+      mode: 'batch',
+      batch: await batchResponsePayload(roundId, result, persisted.batch),
+      round: await getRound(roundId),
+    };
+  }
+
+  async function switchBatchToSingle(roundId, batchId) {
+    const r = await roundRow(roundId);
+    if (r.status !== 'draft') throw new LocalApiError('A completed round cannot be edited.', 400);
+    if (r.capture_mode !== 'auto') {
+      throw new LocalApiError('Mode switching is only available in automatic capture rounds.', 400);
+    }
+    const rows = (await batchPhotoRows(roundId)).filter(({ batch }) => batch.id === String(batchId));
+    if (!rows.length) throw new LocalApiError('Batch photo not found', 404);
+    const oldRaw = rows[0].p.path;
+    const oldAnn = rows[0].p.annotated_path;
+
+    let rawBlob;
+    try {
+      rawBlob = await photoStore.readPhotoBlob(oldRaw);
+    } catch {
+      rawBlob = null;
+    }
+    if (!rawBlob) throw new LocalApiError('Saved raw photo is missing.', 400);
+
+    const t = await getThresholds();
+    const stamp = await nextUniqueStamp(roundId);
+    const { rawPath, annotatedPath } = buildAutoPhotoPaths(roundId, stamp);
+    await photoStore.savePhoto(rawPath, rawBlob);
+
+    let singleFishId = null;
+    let fish;
+    try {
+      let result;
+      try {
+        result = await vision.processPhoto({
+          photoPath: rawPath,
+          annotatedPath,
+          detConf: t.det_conf,
+        });
+      } catch (err) {
+        throw new LocalApiError(err?.message || 'On-device vision processing failed.', 400);
+      }
+      const code = await nextSingleFishCode(roundId);
+      singleFishId = await db.insert('fish', {
+        round_id: roundId,
+        code,
+        source: 'real',
+        status: UNSCREENED,
+      });
+      await db.insert('photos', {
+        fish_id: singleFishId,
+        side: 'A',
+        path: rawPath,
+        annotated_path: result.annotated ? annotatedPath : null,
+        ok: result.ok ? 1 : 0,
+        current: 1,
+        result_json: JSON.stringify(result),
+      });
+      fish = await reprocessFish(singleFishId);
+    } catch (err) {
+      if (singleFishId !== null) {
+        try {
+          await db.run('DELETE FROM fish WHERE id = ?', [singleFishId]);
+        } catch {
+          // Best-effort rollback of single fish row.
+        }
+      }
+      await removePhotoFiles(roundId, rawPath, annotatedPath);
+      throw err;
+    }
+
+    for (const { p } of rows) {
+      await db.run('DELETE FROM fish WHERE id = ?', [p.fish_id]);
+    }
+    await removeUnreferencedFiles(roundId, [oldRaw, oldAnn]);
+
+    return {
+      mode: 'single',
+      fish,
       round: await getRound(roundId),
     };
   }
@@ -1218,8 +1529,11 @@ export function createLocalApi({
     for (const r of rounds) {
       const snap = parseJsonSafe(r.snapshot_json, null);
       if (!snap) continue;
-      // Batch rounds give no health verdict: keep them out of the health agreement.
-      if (r.tech_health && r.capture_mode !== 'batch') hp.push([snap.health.status, r.tech_health]);
+      const isPureCount = r.capture_mode === 'batch'
+        || snap.health?.status === COUNT_ONLY
+        || (r.capture_mode === 'auto' && snap.summary?.single_fish_count === 0);
+      // Count-only rounds give no health verdict: keep them out of the health agreement.
+      if (r.tech_health && !isPureCount) hp.push([snap.health.status, r.tech_health]);
       if (r.tech_readiness) {
         const sysR = snap.readiness.status;
         rp.push([sysR === SIZE_REVIEW ? APPROACHING : sysR, r.tech_readiness]);
@@ -1229,8 +1543,14 @@ export function createLocalApi({
     const fish = includeDemo
       ? await db.all('SELECT f.*, r.capture_mode FROM fish f JOIN rounds r ON r.id = f.round_id')
       : await db.all("SELECT f.*, r.capture_mode FROM fish f JOIN rounds r ON r.id = f.round_id WHERE f.source = 'real'");
-    // Batch fish are counted, never screened: keep them out of the screening agreement.
-    const screenedFish = fish.filter((f) => f.capture_mode !== 'batch');
+    const allCurrentPhotos = await db.all('SELECT fish_id, result_json FROM photos WHERE current = 1');
+    const batchPhotoFishIds = new Set(
+      allCurrentPhotos
+        .filter((p) => Boolean(parseJsonSafe(p.result_json, {})?.batch))
+        .map((p) => p.fish_id),
+    );
+    // Batch fish (in legacy batch rounds or auto rounds) are counted, never screened.
+    const screenedFish = fish.filter((f) => f.capture_mode !== 'batch' && !batchPhotoFishIds.has(f.id));
 
     const techMap = { none: HEALTHY, erosion: EROSION, red_sores: RED_SORES, other: 'Other defect' };
     const screenLabels = [...CLASSES];
@@ -1289,10 +1609,10 @@ export function createLocalApi({
   function csvFishRow(raw) {
     const { _result_json: rj, ...row } = raw;
     row.capture_mode = row.capture_mode || 'single';
-    if (row.capture_mode === 'batch') {
-      const b = parseJsonSafe(rj, {})?.batch || {};
+    const b = parseJsonSafe(rj, {})?.batch || null;
+    if (row.capture_mode === 'batch' || b) {
       row.cls = BATCH_CLASS;
-      row.conf = b.seg_conf ?? null;
+      row.conf = b?.seg_conf ?? null;
       row.status = COUNTED;
     }
     return row;
@@ -1470,6 +1790,21 @@ export function createLocalApi({
     if (match && m === 'POST') {
       await requireAuth();
       return uploadBatchPhoto(parseIntId(match[1]), body);
+    }
+    match = pathname.match(/^\/api\/rounds\/(\d+)\/auto-photo$/);
+    if (match && m === 'POST') {
+      await requireAuth();
+      return uploadAutoPhoto(parseIntId(match[1]), body);
+    }
+    match = pathname.match(/^\/api\/fish\/(\d+)\/switch-to-batch$/);
+    if (match && m === 'POST') {
+      await requireAuth();
+      return switchFishToBatch(parseIntId(match[1]));
+    }
+    match = pathname.match(/^\/api\/rounds\/(\d+)\/batches\/(\d+)\/switch-to-single$/);
+    if (match && m === 'POST') {
+      await requireAuth();
+      return switchBatchToSingle(parseIntId(match[1]), match[2]);
     }
     match = pathname.match(/^\/api\/rounds\/(\d+)\/batches\/(\d+)$/);
     if (match && m === 'DELETE') {

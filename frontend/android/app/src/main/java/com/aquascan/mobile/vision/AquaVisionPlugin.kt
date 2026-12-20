@@ -16,6 +16,7 @@ import java.util.concurrent.RejectedExecutionException
  *   - getModelInfo() -> { name, available, error, classes }
  *   - processPhoto({ photoPath, annotatedPath, detConf }) — direct screening; legacy board options are ignored
  *   - processBatchPhoto({ photoPath, annotatedPath, segConf }) — batch photo: identify and count tilapia (no screening)
+ *   - processAutoPhoto({ photoPath, annotatedPath, detConf, segConf }) — automatic single-fish vs batch-photo detection
  */
 @CapacitorPlugin(name = "AquaVision")
 class AquaVisionPlugin : Plugin() {
@@ -193,6 +194,73 @@ class AquaVisionPlugin : Plugin() {
                     call.reject("Not enough memory for this batch photo: retake it closer or with fewer fish.", "E_VISION_FAILED")
                 } catch (exc: Throwable) {
                     call.reject("Batch processing failed: ${exc.message ?: exc.javaClass.simpleName}", "E_VISION_FAILED")
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            call.reject("AquaVision plugin has been destroyed.", "E_DESTROYED")
+        }
+    }
+
+    /**
+     * Auto capture mode: decodes the photo once, runs both segmenter and screener, picks Single vs Batch,
+     * and saves only the winning mode's annotated JPEG.
+     * Options: { photoPath, annotatedPath, detConf (default 0.25), segConf (default 0.45) }.
+     */
+    @PluginMethod
+    fun processAutoPhoto(call: PluginCall) {
+        if (destroyed) {
+            call.reject("AquaVision plugin has been destroyed.", "E_DESTROYED")
+            return
+        }
+        if (!opencvReady) {
+            call.reject(opencvError ?: "OpenCV native library is not available.")
+            return
+        }
+
+        val rawPhotoPath = call.getString("photoPath")
+        val rawAnnotatedPath = call.getString("annotatedPath")
+        val detConf = call.getDouble("detConf") ?: VisionConstants.DEFAULT_DET_CONF
+        val segConf = call.getDouble("segConf") ?: VisionConstants.DEFAULT_SEG_CONF
+
+        if (!detConf.isFinite() || detConf <= 0.0 || detConf > 1.0) {
+            call.reject("detConf must be a finite number in (0, 1].")
+            return
+        }
+        if (!segConf.isFinite() || segConf <= 0.0 || segConf > 1.0) {
+            call.reject("segConf must be a finite number in (0, 1].")
+            return
+        }
+
+        try {
+            worker.execute {
+                try {
+                    val activeScreener = screener
+                    val activeSegmenter = segmenter
+                    if (destroyed || activeScreener == null || activeSegmenter == null) {
+                        call.reject("AquaVision plugin has been destroyed.", "E_DESTROYED")
+                        return@execute
+                    }
+                    val appContext = context.applicationContext
+                    val photoFile = PathGuard.resolveReadablePhoto(appContext, rawPhotoPath)
+                    val annotatedFile = PathGuard.resolveWritableOutput(appContext, rawAnnotatedPath, photoFile)
+
+                    val result = AutoPipeline.processAutoPhoto(
+                        photoFile = photoFile,
+                        annotatedFile = annotatedFile,
+                        detConf = detConf,
+                        segConf = segConf,
+                        screener = activeScreener,
+                        segmenter = activeSegmenter,
+                    )
+                    call.resolve(result.toJSObject())
+                } catch (exc: SecurityException) {
+                    call.reject("Invalid file path: ${exc.message}", "E_INVALID_PATH")
+                } catch (exc: IllegalArgumentException) {
+                    call.reject(exc.message ?: "Invalid arguments.", "E_INVALID_ARGS")
+                } catch (exc: OutOfMemoryError) {
+                    call.reject("Not enough memory for this photo: retake it closer or with fewer fish.", "E_VISION_FAILED")
+                } catch (exc: Throwable) {
+                    call.reject("Auto vision processing failed: ${exc.message ?: exc.javaClass.simpleName}", "E_VISION_FAILED")
                 }
             }
         } catch (_: RejectedExecutionException) {

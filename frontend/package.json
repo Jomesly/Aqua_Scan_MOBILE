@@ -1,16 +1,16 @@
 {
   "name": "tilapiers-frontend",
   "private": true,
-  "version": "2.1.1",
+  "version": "2.2.0",
   "aquascan": {
-    "versionCode": 6
+    "versionCode": 7
   },
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "eslint src/lib src/offline src/components/ApiMedia.jsx src/components/UpdatePrompt.jsx src/components/BatchCapture.jsx src/pages/NewRound.jsx src/pages/Login.jsx src/pages/Round.jsx src/main.jsx",
+    "lint": "eslint src/lib src/offline src/components/ApiMedia.jsx src/components/UpdatePrompt.jsx src/components/BatchCapture.jsx src/components/AutoCapture.jsx src/pages/NewRound.jsx src/pages/Login.jsx src/pages/Round.jsx src/main.jsx",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.js\"",
     "e2e": "playwright test",

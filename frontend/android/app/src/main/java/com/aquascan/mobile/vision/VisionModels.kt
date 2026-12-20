@@ -58,6 +58,15 @@ internal object VisionConstants {
     val TAG_COLOR = Scalar(128.0, 128.0, 0.0) // BGR deep teal (#008080) behind white numbers
     const val TAG_FONT_SCALE = 0.8
 
+    // Auto single-vs-batch decision constants (mirrored in pipeline.py and batchPostProcess.js).
+    const val MODE_SINGLE = "single"
+    const val MODE_BATCH = "batch"
+    const val AUTO_HEALTHY_CONF = 0.45
+    const val AUTO_DEFECT_CONF = 0.45
+    const val AUTO_DEFECT_MAX_CONF = 0.55
+    const val AUTO_HEALTHY_AREA_RATIO = 0.30
+    const val AUTO_MAX_SEG_OVERRIDE = 4
+
     fun roundTo(value: Double, decimals: Int): Double {
         val factor = 10.0.pow(decimals)
         return round(value * factor) / factor
@@ -190,5 +199,17 @@ internal data class BatchResult(
         put("annotated", annotated)
         put("reasons", JSArray(reasons))
         put("quality", quality?.toJSObject() ?: JSONObject.NULL)
+    }
+}
+
+internal data class AutoResult(
+    val mode: String,
+    val single: PipelineResult? = null,
+    val batch: BatchResult? = null,
+) {
+    fun toJSObject(): JSObject = JSObject().apply {
+        put("mode", mode)
+        if (single != null) put("single", single.toJSObject())
+        if (batch != null) put("batch", batch.toJSObject())
     }
 }

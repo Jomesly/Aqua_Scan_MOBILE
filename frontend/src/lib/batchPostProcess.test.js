@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatBatchAnswer, formatSegConf, normalizeBatchResult, normalizeProcessBatchPhotoOptions } from './batchPostProcess.js';
+import {
+  AUTO_DEFECT_CONF,
+  AUTO_DEFECT_MAX_CONF,
+  AUTO_HEALTHY_AREA_RATIO,
+  AUTO_HEALTHY_CONF,
+  AUTO_MAX_SEG_OVERRIDE,
+  decideAutoMode,
+  formatBatchAnswer,
+  formatSegConf,
+  normalizeAutoResult,
+  normalizeBatchResult,
+  normalizeProcessAutoPhotoOptions,
+  normalizeProcessBatchPhotoOptions,
+} from './batchPostProcess.js';
 
 const paths = { photoPath: '/cache/batch.jpg', annotatedPath: '/cache/annotated.jpg' };
 const legacyFish = { index: 12, box: [10, 20, 30, 40], seg_conf: 0.95, cls: 'Healthy', conf: 0.8 };
@@ -83,4 +96,132 @@ test('batch options validate segmentation confidence and discard the legacy dete
       { name: 'RangeError', message: /segConf/ });
   }
   assert.deepEqual(normalizeProcessBatchPhotoOptions({ ...paths, segConf: '1', detConf: -1 }), { ...paths, segConf: 1 });
+});
+
+// ---- Automatic Single-vs-Batch decision rule (1:1 parity with Python decide_auto_mode and Kotlin AutoPipeline) ----
+
+const healthyDet = (width = 300, conf = 0.45) => ({ cls: 'Healthy', conf, box: [0, 0, width, 100] });
+const defectDet = (conf) => ({ cls: 'Red sores', conf, box: [0, 0, 50, 50] });
+const segBoxes = (count) => Array.from({ length: count }, () => [0, 0, 24, 24]);
+
+test('auto decision constants match the shared parity values', () => {
+  assert.deepEqual(
+    [AUTO_HEALTHY_CONF, AUTO_DEFECT_CONF, AUTO_DEFECT_MAX_CONF, AUTO_HEALTHY_AREA_RATIO, AUTO_MAX_SEG_OVERRIDE],
+    [0.45, 0.45, 0.55, 0.30, 4],
+  );
+});
+
+const autoCases = [
+  [0, [], 'single'],
+  [1, [healthyDet(), healthyDet()], 'single'],
+  [2, [], 'batch'],
+  [2, [healthyDet(299)], 'batch'],
+  [2, [healthyDet(300)], 'single'],
+  [2, [healthyDet(300, 0.449)], 'batch'],
+  [2, [healthyDet(), healthyDet()], 'batch'],
+  [2, [defectDet(0.549)], 'batch'],
+  [2, [defectDet(0.55)], 'single'],
+  [2, [healthyDet(299), defectDet(0.549)], 'batch'],
+  [2, [healthyDet(299), defectDet(0.55)], 'batch'],
+  [2, [healthyDet(300), defectDet(0.55)], 'single'],
+  [2, [healthyDet(299, 0.449), defectDet(0.55)], 'single'],
+  [2, [defectDet(0.449), defectDet(0.55)], 'single'],
+  [4, [healthyDet()], 'single'],
+  [4, [defectDet(0.55)], 'single'],
+  [5, [healthyDet()], 'batch'],
+  [5, [defectDet(0.55)], 'batch'],
+];
+
+for (const [count, dets, expected] of autoCases) {
+  test(`decideAutoMode: ${count} segments + ${JSON.stringify(dets.map((d) => [d.cls, d.conf, d.box[2]]))} -> ${expected}`, () => {
+    assert.equal(decideAutoMode(segBoxes(count), dets, 1000, 100), expected);
+  });
+}
+
+test('decideAutoMode tolerates malformed inputs without throwing', () => {
+  assert.equal(decideAutoMode(undefined, undefined, 1000, 100), 'single');
+  assert.equal(decideAutoMode(null, [], 1000, 100), 'single');
+  assert.equal(decideAutoMode(segBoxes(2), null, 1000, 100), 'batch');
+  assert.equal(decideAutoMode(segBoxes(2), [null, undefined, {}], 1000, 100), 'batch');
+  // Zero or missing dimensions clamp the image area to 1 so the healthy-area ratio cannot divide by zero.
+  assert.equal(decideAutoMode(segBoxes(2), [healthyDet()], 0, 0), 'single');
+  assert.equal(decideAutoMode(segBoxes(2), [{ cls: 'Healthy', conf: 0.9 }], 1000, 100), 'batch');
+  assert.equal(decideAutoMode(segBoxes(2), [{ cls: 'Healthy', conf: 0.9, box: [0, 0, 5] }], 1000, 100), 'batch');
+});
+
+test('normalizeProcessAutoPhotoOptions trims paths and supplies detection and segmentation defaults', () => {
+  assert.deepEqual(
+    normalizeProcessAutoPhotoOptions({ photoPath: ` ${paths.photoPath}\n`, annotatedPath: `\t${paths.annotatedPath} ` }),
+    { ...paths, detConf: 0.25, segConf: 0.45 },
+  );
+  assert.deepEqual(
+    normalizeProcessAutoPhotoOptions({ ...paths, detConf: '0.3', segConf: '0.8' }),
+    { ...paths, detConf: 0.3, segConf: 0.8 },
+  );
+});
+
+test('normalizeProcessAutoPhotoOptions rejects bad options before they cross the native bridge', () => {
+  assert.throws(() => normalizeProcessAutoPhotoOptions(), { name: 'TypeError', message: /options object/ });
+  for (const key of Object.keys(paths)) {
+    const error = { name: 'TypeError', message: new RegExp(key) };
+    assert.throws(() => normalizeProcessAutoPhotoOptions({ ...paths, [key]: ' ' }), error);
+    assert.throws(() => normalizeProcessAutoPhotoOptions({ ...paths, [key]: undefined }), error);
+    assert.throws(() => normalizeProcessAutoPhotoOptions({ ...paths, [key]: '/cache/a\u0000.jpg' }), { name: 'TypeError', message: /NUL bytes/ });
+  }
+  for (const key of ['detConf', 'segConf']) {
+    for (const value of [0, -1, NaN, 1.01, Infinity]) {
+      assert.throws(() => normalizeProcessAutoPhotoOptions({ ...paths, [key]: value }),
+        { name: 'RangeError', message: new RegExp(key) });
+    }
+  }
+});
+
+const batchPayload = {
+  ok: true,
+  annotated: true,
+  fish_count: 2,
+  reasons: [],
+  quality: null,
+  fish: [
+    { index: 1, box: [0, 0, 24, 24], seg_conf: 0.95, cls: 'Tilapia', conf: 0.95, status: 'Counted' },
+    { index: 2, box: [30, 0, 54, 24], seg_conf: 0.9, cls: 'Tilapia', conf: 0.9, status: 'Counted' },
+  ],
+};
+
+test('normalizeAutoResult normalizes batch results through the count-only batch normalizer', () => {
+  const result = normalizeAutoResult({ mode: 'batch', batch: batchPayload, single: { ok: false } });
+  assert.equal(result.mode, 'batch');
+  assert.equal('single' in result, false);
+  assert.equal(result.batch.fish_count, 2);
+  assert.deepEqual(result.batch.fish.map(({ status, cls }) => [status, cls]), [['Counted', 'Tilapia'], ['Counted', 'Tilapia']]);
+});
+
+test('normalizeAutoResult normalizes single results and drops measurement fields', () => {
+  const top = { cls: 'Red sores', conf: 0.8 };
+  const result = normalizeAutoResult({
+    mode: 'single',
+    single: {
+      ok: true, annotated: true, top, reasons: ['Photo is dim.', 7, null], detections: [top],
+      board: { x: 1 }, outline: [1], length_cm: 20, area_cm2: 5, quality: { brightness: 100 },
+    },
+    batch: batchPayload,
+  });
+  assert.equal(result.mode, 'single');
+  assert.equal('batch' in result, false);
+  assert.deepEqual(result.single, {
+    ok: true, reasons: ['Photo is dim.'], quality: { brightness: 100 }, board: null, outline: null,
+    detections: [top], top, length_cm: null, area_cm2: null, annotated: true,
+  });
+});
+
+test('normalizeAutoResult defaults a sparse single result and rejects unknown modes', () => {
+  assert.deepEqual(normalizeAutoResult({ mode: 'single' }).single, {
+    ok: true, reasons: [], quality: null, board: null, outline: null,
+    detections: [], top: null, length_cm: null, area_cm2: null, annotated: false,
+  });
+  assert.equal(normalizeAutoResult({ mode: 'single', single: { ok: false, annotated: 'yes' } }).single.ok, false);
+  assert.equal(normalizeAutoResult({ mode: 'single', single: { annotated: 'yes' } }).single.annotated, false);
+  for (const raw of [null, undefined, 'batch', {}, { mode: 'video' }, { mode: 'Batch' }]) {
+    assert.throws(() => normalizeAutoResult(raw), { message: /Invalid auto vision result/ });
+  }
 });

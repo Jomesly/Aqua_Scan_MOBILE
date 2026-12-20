@@ -15,7 +15,7 @@ INSUFFICIENT = "Insufficient data"
 # Batch photo rounds identify and count tilapia only: no lesion screening, so no pond health verdict.
 COUNT_ONLY = "Count only"
 COUNTED = "Counted"
-BATCH_NOTE = "Counted in a batch photo. Visual lesion screening is done in Single fish mode."
+BATCH_NOTE = "Counted in a batch photo. Visual lesion screening runs automatically on single-fish photos."
 HEALTHY = "Healthy"
 EROSION = "Skin erosion"
 RED_SORES = "Red sores"
@@ -81,7 +81,7 @@ def pond_status(statuses, t=Thresholds()):
             "screened_share": share_screened}
 
 
-def count_only_assessment(a):
+def count_only_assessment(a, capture_mode="batch"):
     """A batch (count-only) round's assessment: tilapia count, no health verdict, nothing screened.
 
     Idempotent, and applied on read too, so v1.1.0 batch rounds (which screened each fish) never raise a
@@ -89,9 +89,10 @@ def count_only_assessment(a):
     """
     a = dict(a or {})
     s = dict(a.get("summary") or {})
-    n = int(s.get("n_fish") or 0)
+    n = int(s.get("tilapia_count") if s.get("tilapia_count") is not None and capture_mode == "auto" else (s.get("n_fish") or 0))
     a["health"] = {"status": COUNT_ONLY, "n": 0, "watch_share": None, "refer_count": 0, "screened_share": 0.0}
-    s.update({"n_screened": 0, "tilapia_count": n, "classes": {c: 0 for c in CLASSES}, "status_counts": {COUNTED: n}})
+    s.update({"n_screened": 0, "tilapia_count": n, "single_fish_count": 0,
+              "classes": {c: 0 for c in CLASSES}, "status_counts": {COUNTED: n}})
     a["summary"] = s
-    a["capture_mode"] = "batch"
+    a["capture_mode"] = capture_mode
     return a

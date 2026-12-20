@@ -91,17 +91,24 @@ export default function Pond() {
         <div className="grid-2">
           <Card title="Health status" hint={`Round of ${fmtDate(latest.sampled_at)}`}>
             <HealthBadge value={a.health.status} size="lg" />
-            {a.capture_mode === 'batch' ? (
+            {a.health.status === 'Count only' || a.capture_mode === 'batch' ? (
               <>
                 <p className="batch-answer" style={{ marginTop: 12 }}>{formatBatchAnswer({ fish_count: a.summary?.tilapia_count ?? a.summary?.n_fish })}</p>
                 <p className="small muted">{BATCH_SCREENING_NOTE}</p>
               </>
             ) : (
-              <div className="stats three" style={{ marginTop: 12 }}>
-                <Stat label="Fish screened" value={a.health.n} />
-                <Stat label="Watch or Refer" value={fmtPct(a.health.watch_share)} />
-                <Stat label="Referred" value={a.health.refer_count} />
-              </div>
+              <>
+                <div className="stats three" style={{ marginTop: 12 }}>
+                  <Stat label="Fish screened" value={a.health.n} />
+                  <Stat label="Watch or Refer" value={fmtPct(a.health.watch_share)} />
+                  <Stat label="Referred" value={a.health.refer_count} />
+                </div>
+                {(a.summary?.tilapia_count ?? 0) > 0 && (
+                  <p className="small muted" style={{ marginTop: 10 }}>
+                    Batch photos: {formatBatchAnswer({ fish_count: a.summary.tilapia_count })}
+                  </p>
+                )}
+              </>
             )}
           </Card>
           <Card title="Harvest readiness" hint={`${a.readiness.met ?? 0} of 5 indicators met`}>

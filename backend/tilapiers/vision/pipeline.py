@@ -23,17 +23,12 @@ def _tag(img, text, x, y, color):
     cv2.putText(img, text, (x + 4, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
 
 
-def process_photo(img, t, screener, annotated_path):
-    q = quality.assess(img)
+def _finish_single_photo(img, q, dets, screener_available, det_conf, annotated_path):
     reasons = [f"Quality note: {r}" for r in q["reasons"]]
-
-    if not screener.available:
-        dets = []
+    if not screener_available:
         reasons.append("Screening model unavailable: fish not screened.")
-    else:
-        dets = screener.predict(img, t.det_conf)
-        if not dets:
-            reasons.append(f"No fish class above the detection threshold ({t.det_conf:.0%}): fish not screened.")
+    elif not dets:
+        reasons.append(f"No fish class above the detection threshold ({det_conf:.0%}): fish not screened.")
     # A defect box wins over a whole-fish Healthy box in the same photo, as it does
     # across the two sides (paper Step 10): missing a defect is the costlier error.
     disease = [d for d in dets if d["cls"] != HEALTHY]
@@ -50,10 +45,17 @@ def process_photo(img, t, screener, annotated_path):
         color = COLORS.get(d["cls"], (200, 200, 200))
         cv2.rectangle(vis, (x1, y1), (x2, y2), color, 3 if d is best else 1)
         _tag(vis, f"{d['cls']} {d['conf']:.0%}", x1, y1, color)
-    cv2.imwrite(str(annotated_path), vis, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    annotated = bool(cv2.imwrite(str(annotated_path), vis, [cv2.IMWRITE_JPEG_QUALITY, 85]))
 
     return {"ok": True, "reasons": reasons, "quality": q, "board": None, "outline": None, "detections": dets,
-            "top": top, "length_cm": None, "area_cm2": None, "annotated": True}
+            "top": top, "length_cm": None, "area_cm2": None, "annotated": annotated}
+
+
+def process_photo(img, t, screener, annotated_path):
+    q = quality.assess(img)
+    screener_available = bool(screener is not None and screener.available)
+    dets = screener.predict(img, t.det_conf) if screener_available else []
+    return _finish_single_photo(img, q, dets, screener_available, t.det_conf, annotated_path)
 
 
 def merge_sides(results):
@@ -132,21 +134,13 @@ def _tag_size(text):
     return tw + 10, th + base + 8, th, base
 
 
-def process_batch_photo(img, t, segmenter, annotated_path, seg_conf=0.45):
-    """Batch photo: identify and count every tilapia with the segmenter. No lesion screening.
-
-    Mirrors BatchPipeline.kt. Quality problems are notes; nothing is rejected. `t` keeps the call shape of
-    process_photo and is not used.
-    """
+def _finish_batch_photo(img, q, fish, found, seg_conf, annotated_path, segmenter_available=True):
     from .segmentation import MAX_BATCH_FISH
 
-    q = quality.assess(img)
     reasons = [f"Quality note: {r}" for r in q["reasons"]]
-    fish, found = [], 0
-    if not segmenter.available:
+    if not segmenter_available:
         reasons.append("Batch model unavailable: fish not counted.")
     else:
-        fish, found = segmenter.predict(img, seg_conf)
         if not fish:
             reasons.append(f"No tilapia found above the batch threshold ({seg_conf:.0%}): "
                            "spread the fish out on a plain surface and retake.")
@@ -187,3 +181,83 @@ def process_batch_photo(img, t, segmenter, annotated_path, seg_conf=0.45):
                "cls": BATCH_CLASS, "conf": round(f["seg_conf"], 4), "status": STATUS_COUNTED} for f in out]
     return {"ok": True, "fish_count": len(public), "fish": public, "annotated": annotated, "reasons": reasons,
             "quality": q}
+
+
+def process_batch_photo(img, t, segmenter, annotated_path, seg_conf=0.45):
+    """Batch photo: identify and count every tilapia with the segmenter. No lesion screening.
+
+    Mirrors BatchPipeline.kt. Quality problems are notes; nothing is rejected. `t` keeps the call shape of
+    process_photo and is not used.
+    """
+    q = quality.assess(img)
+    seg_available = bool(segmenter is not None and segmenter.available)
+    fish, found = segmenter.predict(img, seg_conf) if seg_available else ([], 0)
+    return _finish_batch_photo(img, q, fish, found, seg_conf, annotated_path, segmenter_available=seg_available)
+
+
+# ------------------------------------------------------------------ automatic single-vs-batch mode
+AUTO_HEALTHY_CONF = 0.45
+AUTO_DEFECT_CONF = 0.45
+AUTO_DEFECT_MAX_CONF = 0.55
+AUTO_HEALTHY_AREA_RATIO = 0.30
+AUTO_MAX_SEG_OVERRIDE = 4
+
+
+def _box_area_ratio(det, img_area):
+    box = det.get("box") if isinstance(det, dict) else None
+    if not box or len(box) < 4:
+        return 0.0
+    w = max(0.0, float(box[2]) - float(box[0]))
+    h = max(0.0, float(box[3]) - float(box[1]))
+    return (w * h) / img_area
+
+
+def decide_auto_mode(seg_boxes, scr_dets, img_width, img_height):
+    """Deterministic Single-Fish vs. Batch-Photo decision rule.
+
+    Mirrors AutoPipeline.decideAutoMode() in Kotlin and decideAutoMode() in batchPostProcess.js.
+    """
+    seg_count = len(seg_boxes)
+    if seg_count <= 1:
+        return "single"
+
+    img_area = max(1.0, float(img_width) * float(img_height))
+    healthy_dets = [d for d in scr_dets if d.get("cls") == HEALTHY and float(d.get("conf", 0.0)) >= AUTO_HEALTHY_CONF]
+    defect_dets = [d for d in scr_dets if d.get("cls") != HEALTHY and float(d.get("conf", 0.0)) >= AUTO_DEFECT_CONF]
+
+    if (len(healthy_dets) == 1
+            and _box_area_ratio(healthy_dets[0], img_area) >= AUTO_HEALTHY_AREA_RATIO
+            and seg_count <= AUTO_MAX_SEG_OVERRIDE):
+        return "single"
+
+    if (len(defect_dets) >= 1
+            and max(float(d.get("conf", 0.0)) for d in defect_dets) >= AUTO_DEFECT_MAX_CONF
+            and len(healthy_dets) == 0
+            and seg_count <= AUTO_MAX_SEG_OVERRIDE):
+        return "single"
+
+    return "batch"
+
+
+def process_auto_photo(img, t, screener, segmenter, annotated_path, seg_conf=0.45):
+    """Run segmenter and screener on one decoded photo, choose Single vs Batch, and annotate only the winner.
+
+    Mirrors AutoPipeline.processAutoPhoto() in Kotlin.
+    """
+    q = quality.assess(img)
+    screener_available = bool(screener is not None and screener.available)
+    seg_available = bool(segmenter is not None and segmenter.available)
+
+    if not seg_available:
+        dets = screener.predict(img, t.det_conf) if screener_available else []
+        single = _finish_single_photo(img, q, dets, screener_available, t.det_conf, annotated_path)
+        return {"mode": "single", "single": single}
+
+    seg_fish, found = segmenter.predict(img, seg_conf)
+    dets = screener.predict(img, t.det_conf) if screener_available else []
+    mode = decide_auto_mode([f["box"] for f in seg_fish], dets, img.shape[1], img.shape[0])
+    if mode == "batch":
+        batch = _finish_batch_photo(img, q, seg_fish, found, seg_conf, annotated_path, segmenter_available=True)
+        return {"mode": "batch", "batch": batch}
+    single = _finish_single_photo(img, q, dets, screener_available, t.det_conf, annotated_path)
+    return {"mode": "single", "single": single}

@@ -1941,3 +1941,9 @@ td.wrap-cell { white-space: normal; min-width: 220px; }
 .tone-aqua { color: var(--primary); background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 22%, transparent); }
 .bar-fill.tone-aqua { background: var(--primary); }
 .batch-summary { display: grid; gap: var(--space-2); }
+
+/* ------------------------------------------------------------------ automatic single-vs-batch capture */
+.auto-capture .auto-hint { margin: 0; }
+.auto-capture .auto-detected { margin: 0; font-weight: 600; color: var(--primary); }
+.mode-switch-row { margin-top: var(--space-2); }
+.is-latest { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 12px; }

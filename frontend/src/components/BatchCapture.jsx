@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Camera, Loader2, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, Camera, Loader2, Trash2 } from 'lucide-react';
 import { Button, Disclosure, Notice } from './ui';
 import { ApiImage } from './ApiMedia';
 import { TilapiaBadge } from './Status';
@@ -21,13 +21,15 @@ const answerOf = (batch) => formatBatchAnswer(batch);
 
 /**
  * One batch photo: "N tilapia counted", the annotated photo and the numbered list (#1 · Tilapia · 87%).
- * `onDelete` is optional: a completed round shows the same view read-only.
+ * `onDelete` and `onSwitchToSingle` are optional: a completed round shows the same view read-only.
  */
-export function BatchResult({ round, batch, latest, onDelete, deleting }) {
+export function BatchResult({
+  round, batch, latest, highlight = false, onDelete, deleting, onSwitchToSingle, switching,
+}) {
   const fish = batchFish(round, batch.id);
   const notes = batchReasons(batch.reasons);
   return (
-    <div className="batch-result">
+    <div id={`batch-${batch.id}`} className={`batch-result ${highlight ? 'is-latest' : ''}`}>
       <p className={`batch-answer ${latest ? 'lg' : ''}`}>{answerOf(batch)}</p>
       {batch.annotated_url ? (
         <ApiImage className="batch-photo" src={batch.annotated_url} alt={`Batch photo ${batch.n}: ${answerOf(batch)}`}
@@ -46,11 +48,20 @@ export function BatchResult({ round, batch, latest, onDelete, deleting }) {
           </ol>
         </Disclosure>
       ) : null}
-      {onDelete ? (
-        <div className="row">
-          <Button className="ghost" icon={Trash2} busy={deleting} onClick={() => onDelete(batch)}>
-            Delete batch {batch.n}
-          </Button>
+      {(onDelete || onSwitchToSingle) ? (
+        <div className="row wrap gap-s mode-switch-row">
+          {onSwitchToSingle ? (
+            <Button className="sm ghost" icon={ArrowLeftRight} busy={switching} disabled={deleting}
+              onClick={() => onSwitchToSingle(batch)}>
+              Only 1 fish? Screen for lesions
+            </Button>
+          ) : null}
+          {onDelete ? (
+            <Button className="sm ghost" icon={Trash2} busy={deleting} disabled={switching}
+              onClick={() => onDelete(batch)}>
+              Delete batch {batch.n}
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -141,7 +152,7 @@ export default function BatchCapture({ round, onRound, onAnnounce }) {
     <section className="card batch-capture" aria-labelledby="batch-title">
       <h2 id="batch-title">Batch capture</h2>
       <p className="small muted">Lay the fish side by side on a plain surface, not touching, and photograph them all at once.
-        Each tilapia is identified, counted, outlined and numbered. For visual lesion screening, use a Single fish round.</p>
+        Each tilapia is identified, counted, outlined and numbered. Visual lesion screening runs automatically on single-fish photos in new rounds.</p>
       {useNativeCamera ? (
         <Button className="primary batch-take" icon={Camera} busy={busy} onClick={captureNative}>{label}</Button>
       ) : (

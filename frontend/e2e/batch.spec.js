@@ -42,20 +42,12 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
     test('counts and lists tilapia in draft, completed and pond views', async ({ app }) => {
       test.setTimeout(90_000);
       const pond = await apiJSON(app.request, 'post', '/ponds', { data: { name: `Batch QA ${viewport.width}` } });
-      const start = app.getByRole('button', { name: 'Start round' });
-      await openRoute(app, `/sample?pond=${pond.id}`, start);
-      const modes = app.getByRole('radiogroup', { name: 'Capture mode' });
-      await expect(modes.getByRole('radio', { name: 'Single fish' })).toBeChecked();
-      const batchMode = modes.getByRole('radio', { name: 'Batch photo' });
-      const batchModeTarget = modes.locator('label').filter({ hasText: 'Batch photo' });
-      await expectTouchTarget(batchModeTarget, 'batch mode selection');
-      await batchModeTarget.click();
-      await expect(batchMode).toBeChecked();
-      await expectTouchTarget(start, 'start round');
-      await start.click();
-      await expect(app).toHaveURL(/\/rounds\/\d+$/);
-
+      // Legacy fixed batch rounds (created before automatic capture) must keep working unchanged.
+      const legacy = await apiJSON(app.request, 'post', '/rounds', { data: { pond_id: pond.id, capture_mode: 'batch' } });
       const capture = app.getByRole('region', { name: 'Batch capture' });
+      await openRoute(app, `/rounds/${legacy.id}`, capture);
+      await expect(app.locator('label[for="auto-photo-input"]')).toHaveCount(0);
+      await expect(app.getByRole('button', { name: /Multiple fish\? Count as batch|Only 1 fish\?/ })).toHaveCount(0);
       const takePhoto = capture.locator('label[for="batch-photo-input"]');
       await expect(takePhoto).toHaveText('Take batch photo');
       await expectTouchTarget(takePhoto, 'batch photo input');

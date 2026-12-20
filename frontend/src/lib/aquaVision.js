@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { DEFAULT_DET_CONF, MODEL_CLASSES } from './visionPostProcess.js';
-import { normalizeProcessBatchPhotoOptions } from './batchPostProcess.js';
+import { normalizeProcessAutoPhotoOptions, normalizeProcessBatchPhotoOptions } from './batchPostProcess.js';
 
 export const AQUA_VISION_MODEL_NAME = 'yolov8s_best';
 
@@ -88,6 +88,14 @@ export function createAquaVision({ isNative = defaultIsNative, plugin = NativeAq
         throw new AquaVisionUnavailableError();
       }
       return plugin.processBatchPhoto(normalized);
+    },
+
+    async processAutoPhoto(options) {
+      const normalized = normalizeProcessAutoPhotoOptions(options);
+      if (!isNative()) {
+        throw new AquaVisionUnavailableError();
+      }
+      return plugin.processAutoPhoto(normalized);
     },
   };
 }

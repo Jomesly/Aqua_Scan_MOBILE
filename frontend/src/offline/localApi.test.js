@@ -25,7 +25,7 @@ async function seededDb(t) {
   return db;
 }
 
-function testApi(db, { photoStore = createMemoryPhotoStore(), processPhoto, processBatchPhoto, clock = now, sessionTtlSeconds } = {}) {
+function testApi(db, { photoStore = createMemoryPhotoStore(), processPhoto, processBatchPhoto, processAutoPhoto, clock = now, sessionTtlSeconds } = {}) {
   const values = new Map();
   const storage = {
     getItem: (key) => values.get(key) ?? null,
@@ -34,7 +34,7 @@ function testApi(db, { photoStore = createMemoryPhotoStore(), processPhoto, proc
   };
   const api = createLocalApi({
     db, photoStore, storage, now: clock, sessionTtlSeconds,
-    vision: { getModelInfo: () => modelInfo, processPhoto, processBatchPhoto },
+    vision: { getModelInfo: () => modelInfo, processPhoto, processBatchPhoto, processAutoPhoto },
   });
   return { ...api, storage };
 }
@@ -444,13 +444,15 @@ async function assertBatchCsv(fetchBlob, roundId, expectedRows) {
   }), expectedRows);
 }
 
-test('offline round capture mode defaults to single and rejects unsupported modes', async (t) => {
+test('offline round capture mode defaults to auto, keeps legacy modes and rejects unsupported modes', async (t) => {
   const db = await seededDb(t);
   const { request } = testApi(db);
   await login(request);
   const pond = await request('POST', '/api/ponds', { name: 'Capture modes pond' });
   const data = { pond_id: pond.id };
-  assert.equal((await request('POST', '/api/rounds', data)).capture_mode, 'single');
+  assert.equal((await request('POST', '/api/rounds', data)).capture_mode, 'auto');
+  assert.equal((await request('POST', '/api/rounds', { ...data, capture_mode: 'auto' })).capture_mode, 'auto');
+  assert.equal((await request('POST', '/api/rounds', { ...data, capture_mode: 'single' })).capture_mode, 'single');
   assert.equal((await request('POST', '/api/rounds', { ...data, capture_mode: 'batch' })).capture_mode, 'batch');
   await assert.rejects(request('POST', '/api/rounds', { ...data, capture_mode: 'video' }),
     { status: 400, message: /Capture mode/ });
@@ -752,7 +754,7 @@ test('offline operator captures two sides, records verified labels, and exports 
 
   const completed = await request('POST', `/api/rounds/${round.id}/complete`);
   assert.equal(completed.status, 'completed');
-  assert.equal(completed.capture_mode, 'single');
+  assert.equal(completed.capture_mode, 'auto');
   assert.deepEqual(completed.batches, []);
   assert.equal(sideA.photo.batch, null);
   assert.equal(sideB.photo.batch, null);
@@ -805,7 +807,7 @@ test('offline operator captures two sides, records verified labels, and exports 
   const fields = Object.fromEntries(header.split(',').map((name, i) => [name, values[i]]));
   assert.equal(fields.pond, pond.name);
   assert.equal(fields.round_id, String(round.id));
-  assert.equal(fields.capture_mode, 'single');
+  assert.equal(fields.capture_mode, 'auto');
   assert.equal(fields.code, fish.code);
   assert.equal(fields.cls, 'Skin erosion');
   assert.equal(fields.conf, '0.78');
@@ -814,4 +816,368 @@ test('offline operator captures two sides, records verified labels, and exports 
   assert.equal(fields.ruler_length_cm, '24');
   assert.equal(fields.tech_signs, 'erosion');
   assert.equal(fields.tech_note, 'Erosion confirmed');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Automatic capture rounds (capture_mode = 'auto')
+// ---------------------------------------------------------------------------------------------
+
+function twoFishBatch() {
+  return {
+    ok: true, annotated: true, fish_count: 2, reasons: [], quality: null,
+    fish: [
+      { index: 1, box: [0, 0, 24, 24], seg_conf: 0.95, cls: 'Tilapia', conf: 0.95, status: 'Counted' },
+      { index: 2, box: [30, 0, 54, 24], seg_conf: 0.9, cls: 'Tilapia', conf: 0.9, status: 'Counted' },
+    ],
+  };
+}
+
+function autoHarness(t, { clock = now } = {}) {
+  const photoStore = createMemoryPhotoStore();
+  const state = { next: 'single', cls: 'Healthy', conf: 0.9, batchFish: twoFishBatch(), failAfterAnnotation: false, calls: [] };
+  const processAutoPhoto = async (options) => {
+    state.calls.push(['auto', options]);
+    assert.ok(await photoStore.readPhotoBlob(options.photoPath), 'raw photo must be stored before vision runs');
+    if (state.next === 'batch') {
+      await photoStore.savePhoto(options.annotatedPath, jpegBytes);
+      if (state.failAfterAnnotation) throw new Error('Auto processing failed after annotation');
+      return { mode: 'batch', batch: state.batchFish };
+    }
+    await photoStore.savePhoto(options.annotatedPath, jpegBytes);
+    if (state.failAfterAnnotation) throw new Error('Auto processing failed after annotation');
+    return {
+      mode: 'single',
+      single: { ok: true, annotated: true, reasons: [], detections: [], top: { cls: state.cls, conf: state.conf } },
+    };
+  };
+  const processPhoto = async (options) => {
+    state.calls.push(['photo', options]);
+    await photoStore.savePhoto(options.annotatedPath, jpegBytes);
+    return {
+      ok: true, annotated: true, reasons: [], board: null, outline: null, length_cm: null, area_cm2: null,
+      top: { cls: state.cls, conf: state.conf },
+    };
+  };
+  const processBatchPhoto = async (options) => {
+    state.calls.push(['batch', options]);
+    await photoStore.savePhoto(options.annotatedPath, jpegBytes);
+    return state.batchFish;
+  };
+  return { photoStore, state, options: { photoStore, processAutoPhoto, processPhoto, processBatchPhoto, clock } };
+}
+
+async function autoRound(t, harnessOptions, roundValues = {}) {
+  const db = await seededDb(t);
+  const api = testApi(db, harnessOptions);
+  await login(api.request);
+  const pond = await api.request('POST', '/api/ponds', { name: 'Auto QA pond' });
+  const round = await api.request('POST', '/api/rounds', { pond_id: pond.id, ...roundValues });
+  return { ...api, db, pond, round, autoPath: `/api/rounds/${round.id}/auto-photo` };
+}
+
+const fishCount = async (db) => (await db.one('SELECT COUNT(*) AS n FROM fish')).n;
+const photoCount = async (db) => (await db.one('SELECT COUNT(*) AS n FROM photos')).n;
+
+test('offline auto-photo single result creates one screened fish, then Side B is accepted on that fish', async (t) => {
+  const { photoStore, state, options } = autoHarness(t);
+  const { request, fetchBlob, db, round, autoPath } = await autoRound(t, options);
+  assert.equal(round.capture_mode, 'auto');
+
+  const single = await request('POST', autoPath, batchForm());
+  assert.equal(single.mode, 'single');
+  assert.equal(single.fish.cls, 'Healthy');
+  assert.equal(single.fish.status, 'Normal');
+  assert.equal(single.round.fish.length, 1);
+  assert.deepEqual(single.round.batches, []);
+  assert.equal(single.round.assessment.summary.single_fish_count, 1);
+  assert.equal(single.round.assessment.summary.tilapia_count, 0);
+  assert.equal(photoStore.files.size, 2);
+  const [, autoOptions] = state.calls[0];
+  assert.deepEqual(autoOptions, {
+    photoPath: autoOptions.photoPath, annotatedPath: autoOptions.annotatedPath, detConf: 0.25, segConf: 0.45,
+  });
+  for (const kind of ['raw', 'annotated']) {
+    const photoId = single.round.fish[0].photos[0].id;
+    assert.deepEqual(new Uint8Array(await (await fetchBlob(`/api/photos/${photoId}/${kind}`)).arrayBuffer()), jpegBytes);
+  }
+
+  state.cls = 'Skin erosion';
+  const sideB = await request('POST', `/api/fish/${single.fish.id}/photos/B`, batchForm());
+  assert.equal(sideB.fish.sides, 2);
+  assert.equal(sideB.fish.cls, 'Skin erosion');
+  assert.equal(await fishCount(db), 1);
+});
+
+test('offline auto-photo batch result stores counted tilapia and rejects a single-fish photo on them', async (t) => {
+  const { photoStore, state, options } = autoHarness(t);
+  const { request, db, round, autoPath } = await autoRound(t, options);
+  state.next = 'batch';
+  const batch = await request('POST', autoPath, batchForm());
+  assert.equal(batch.mode, 'batch');
+  assert.equal(batch.batch.fish_count, 2);
+  assert.deepEqual(batch.round.fish.map(({ status, photos }) => [status, photos[0].top]), [['Counted', null], ['Counted', null]]);
+  assertCountOnly(batch.round.assessment, 2);
+  assert.equal(batch.round.assessment.health.refer_count, 0);
+  assert.equal(photoStore.files.size, 2);
+
+  const counted = batch.round.fish[0].id;
+  for (const side of ['A', 'B']) {
+    await assert.rejects(request('POST', `/api/fish/${counted}/photos/${side}`, batchForm()),
+      { status: 400, message: /batch-counted/ });
+  }
+  assert.equal((await db.one('SELECT status FROM fish WHERE id = ?', [counted])).status, 'Counted');
+  assert.equal((await request('GET', `/api/rounds/${round.id}`)).fish.length, 2);
+});
+
+test('offline auto round mixes single and batch captures and keeps zero false alerts', async (t) => {
+  const { state, options } = autoHarness(t);
+  const { request, round, autoPath } = await autoRound(t, options);
+  state.cls = 'Red sores';
+  state.conf = 0.4; // below the referral confidence: a single fish that must not raise a refer alert
+  await request('POST', autoPath, batchForm());
+  state.next = 'batch';
+  const mixed = await request('POST', autoPath, batchForm());
+  const { summary, health } = mixed.round.assessment;
+  assert.deepEqual([summary.n_fish, summary.n_screened, summary.single_fish_count, summary.tilapia_count], [3, 1, 1, 2]);
+  assert.notEqual(health.status, 'Count only');
+  assert.equal(health.refer_count, 0);
+  assert.equal(health.n, 1);
+  const completed = await request('POST', `/api/rounds/${round.id}/complete`);
+  assert.equal(completed.capture_mode, 'auto');
+  assert.equal(completed.assessment.summary.tilapia_count, 2);
+  await assert.rejects(request('POST', autoPath, batchForm()), { status: 400, message: /completed round/ });
+});
+
+test('offline auto-photo rejects fixed-mode and completed rounds before touching the photo store', async (t) => {
+  const { photoStore, options } = autoHarness(t);
+  const base = await autoRound(t, { ...options, processAutoPhoto: () => assert.fail('Rejected uploads must not reach vision') });
+  for (const capture_mode of ['single', 'batch']) {
+    const fixed = await base.request('POST', '/api/rounds', { pond_id: base.pond.id, capture_mode });
+    await assert.rejects(base.request('POST', `/api/rounds/${fixed.id}/auto-photo`, batchForm()),
+      { status: 400, message: /fixed capture mode/ });
+  }
+  await base.request('POST', `/api/rounds/${base.round.id}/complete`);
+  await assert.rejects(base.request('POST', base.autoPath, batchForm()), { status: 400, message: /completed round/ });
+  assert.equal(photoStore.files.size, 0);
+});
+
+test('offline auto-photo rolls back rows and both files when vision throws after annotating', async (t) => {
+  for (const next of ['single', 'batch']) {
+    const { photoStore, state, options } = autoHarness(t);
+    const { request, db, round, autoPath } = await autoRound(t, options);
+    state.next = next;
+    state.failAfterAnnotation = true;
+    await assert.rejects(request('POST', autoPath, batchForm()),
+      { status: 400, message: 'Auto processing failed after annotation' });
+    assert.equal(await fishCount(db), 0);
+    assert.equal(await photoCount(db), 0);
+    assert.equal(photoStore.files.size, 0);
+    assert.deepEqual((await request('GET', `/api/rounds/${round.id}`)).fish, []);
+  }
+});
+
+test('offline auto-photo rolls back a half-written single fish and both files when persisting fails', async (t) => {
+  const { photoStore, options } = autoHarness(t);
+  const { request, db, autoPath } = await autoRound(t, options);
+  const insert = db.insert.bind(db);
+  db.insert = async (table, values) => {
+    if (table === 'photos') throw new Error('Injected photo row failure');
+    return insert(table, values);
+  };
+  await assert.rejects(request('POST', autoPath, batchForm()), /Injected photo row failure/);
+  db.insert = insert;
+  assert.equal(await fishCount(db), 0);
+  assert.equal(await photoCount(db), 0);
+  assert.equal(photoStore.files.size, 0);
+});
+
+test('offline switch-to-batch converts a single fish, swaps media and keeps it intact when nothing is found', async (t) => {
+  const { photoStore, state, options } = autoHarness(t);
+  const { request, db, round, autoPath } = await autoRound(t, options);
+  const { fish } = await request('POST', autoPath, batchForm());
+  await request('POST', `/api/fish/${fish.id}/photos/B`, batchForm());
+  const oldFiles = new Set(photoStore.files.keys());
+  assert.equal(oldFiles.size, 4);
+  const before = await request('GET', `/api/rounds/${round.id}`);
+
+  state.batchFish = { ok: true, annotated: true, fish_count: 0, reasons: [], quality: null, fish: [] };
+  await assert.rejects(request('POST', `/api/fish/${fish.id}/switch-to-batch`),
+    { status: 400, message: 'No multiple tilapia found in that photo to switch to batch.' });
+  assert.deepEqual((await request('GET', `/api/rounds/${round.id}`)).fish, before.fish);
+  assert.deepEqual(new Set(photoStore.files.keys()), oldFiles);
+
+  state.batchFish = twoFishBatch();
+  const switched = await request('POST', `/api/fish/${fish.id}/switch-to-batch`);
+  assert.equal(switched.mode, 'batch');
+  assert.equal(switched.batch.fish_count, 2);
+  assert.ok(!switched.round.fish.some(({ id }) => id === fish.id));
+  assertCountOnly(switched.round.assessment, 2);
+  const newFiles = new Set(photoStore.files.keys());
+  assert.equal(newFiles.size, 2);
+  assert.ok([...newFiles].every((path) => !oldFiles.has(path)));
+  assert.ok(!(await db.one('SELECT id FROM fish WHERE id = ?', [fish.id])));
+});
+
+test('offline switch-to-batch is rejected on batch fish, fixed rounds, completed rounds and missing fish', async (t) => {
+  const { state, options } = autoHarness(t);
+  const { request, db, pond, round, autoPath } = await autoRound(t, options);
+  await assert.rejects(request('POST', '/api/fish/99999/switch-to-batch'), { status: 404 });
+  state.next = 'batch';
+  const { round: batchRound } = await request('POST', autoPath, batchForm());
+  await assert.rejects(request('POST', `/api/fish/${batchRound.fish[0].id}/switch-to-batch`),
+    { status: 400, message: /already part of a batch/ });
+  const single = await request('POST', '/api/rounds', { pond_id: pond.id, capture_mode: 'single' });
+  const manual = await request('POST', `/api/rounds/${single.id}/fish`, {});
+  await assert.rejects(request('POST', `/api/fish/${manual.id}/switch-to-batch`),
+    { status: 400, message: /only available in automatic/ });
+  const noPhoto = await request('POST', `/api/rounds/${round.id}/fish`, {});
+  await assert.rejects(request('POST', `/api/fish/${noPhoto.id}/switch-to-batch`),
+    { status: 400, message: /No Side A photo/ });
+  await request('POST', `/api/rounds/${round.id}/complete`);
+  await assert.rejects(request('POST', `/api/fish/${noPhoto.id}/switch-to-batch`),
+    { status: 400, message: /completed round/ });
+  assert.equal(await fishCount(db), 4);
+});
+
+test('offline switch-to-batch rolls back its new files when batch vision throws', async (t) => {
+  const { photoStore, state, options } = autoHarness(t);
+  const { request, db, autoPath } = await autoRound(t, {
+    ...options,
+    processBatchPhoto: async ({ annotatedPath }) => {
+      await photoStore.savePhoto(annotatedPath, jpegBytes);
+      throw new Error('Batch switch failed');
+    },
+  });
+  const { fish } = await request('POST', autoPath, batchForm());
+  const files = new Set(photoStore.files.keys());
+  await assert.rejects(request('POST', `/api/fish/${fish.id}/switch-to-batch`), { status: 400, message: 'Batch switch failed' });
+  assert.deepEqual(new Set(photoStore.files.keys()), files);
+  assert.equal(await fishCount(db), 1);
+  assert.equal(state.calls.filter(([kind]) => kind === 'auto').length, 1);
+});
+
+test('offline switch-to-single replaces a batch with one screened fish and cleans the batch media', async (t) => {
+  const { photoStore, state, options } = autoHarness(t);
+  const { request, round, autoPath } = await autoRound(t, options);
+  state.next = 'batch';
+  const { batch } = await request('POST', autoPath, batchForm());
+  const batchFiles = new Set(photoStore.files.keys());
+  assert.equal(batchFiles.size, 2);
+
+  state.cls = 'Red sores';
+  state.conf = 0.9;
+  const switched = await request('POST', `/api/rounds/${round.id}/batches/${batch.id}/switch-to-single`);
+  assert.equal(switched.mode, 'single');
+  assert.equal(switched.fish.cls, 'Red sores');
+  assert.deepEqual(switched.round.fish.map(({ id }) => id), [switched.fish.id]);
+  assert.deepEqual(switched.round.batches, []);
+  assert.equal(switched.round.assessment.summary.tilapia_count, 0);
+  assert.equal(switched.round.assessment.summary.single_fish_count, 1);
+  const newFiles = new Set(photoStore.files.keys());
+  assert.equal(newFiles.size, 2);
+  assert.ok([...newFiles].every((path) => !batchFiles.has(path)));
+
+  await assert.rejects(request('POST', `/api/rounds/${round.id}/batches/${batch.id}/switch-to-single`),
+    { status: 404, message: /Batch photo not found/ });
+});
+
+test('offline switch-to-single leaves the batch intact when screening throws or the round is not auto', async (t) => {
+  const { photoStore, state, options } = autoHarness(t);
+  let failScreening = true;
+  const { request, db, pond, round, autoPath } = await autoRound(t, {
+    ...options,
+    processPhoto: async ({ annotatedPath }) => {
+      await photoStore.savePhoto(annotatedPath, jpegBytes);
+      if (failScreening) throw new Error('Screening failed');
+      return { ok: true, annotated: true, reasons: [], top: { cls: 'Healthy', conf: 0.9 } };
+    },
+  });
+  state.next = 'batch';
+  const { batch } = await request('POST', autoPath, batchForm());
+  const files = new Set(photoStore.files.keys());
+  await assert.rejects(request('POST', `/api/rounds/${round.id}/batches/${batch.id}/switch-to-single`),
+    { status: 400, message: 'Screening failed' });
+  assert.deepEqual(new Set(photoStore.files.keys()), files);
+  assert.equal(await fishCount(db), 2);
+  assert.equal((await request('GET', `/api/rounds/${round.id}`)).batches.length, 1);
+
+  failScreening = false;
+  const legacy = await request('POST', '/api/rounds', { pond_id: pond.id, capture_mode: 'batch' });
+  await assert.rejects(request('POST', `/api/rounds/${legacy.id}/batches/${batch.id}/switch-to-single`),
+    { status: 400, message: /only available in automatic/ });
+  await request('POST', `/api/rounds/${round.id}/complete`);
+  await assert.rejects(request('POST', `/api/rounds/${round.id}/batches/${batch.id}/switch-to-single`),
+    { status: 400, message: /completed round/ });
+});
+
+test('offline auto rounds exclude batch fish and pure-count rounds from evaluation and export every mode to CSV', async (t) => {
+  const { state, options } = autoHarness(t);
+  const { request, fetchBlob, db, pond, round: mixed, autoPath } = await autoRound(t, options, { sampled_at: '2025-01-01' });
+  const pure = await request('POST', '/api/rounds', { pond_id: pond.id, sampled_at: '2025-01-02' });
+  const legacySingle = await request('POST', '/api/rounds', { pond_id: pond.id, sampled_at: '2025-01-03', capture_mode: 'single' });
+  const legacyBatch = await request('POST', '/api/rounds', { pond_id: pond.id, sampled_at: '2025-01-04', capture_mode: 'batch' });
+
+  const { fish } = await request('POST', autoPath, batchForm());
+  state.next = 'batch';
+  await request('POST', autoPath, batchForm());
+  await request('POST', `/api/rounds/${pure.id}/auto-photo`, batchForm());
+  await request('POST', `/api/rounds/${legacyBatch.id}/batch-photo`, batchForm());
+  const manual = await request('POST', `/api/rounds/${legacySingle.id}/fish`, {});
+  state.next = 'single';
+  await request('POST', `/api/fish/${manual.id}/photos/A`, batchForm());
+
+  for (const { id } of [mixed, pure, legacySingle, legacyBatch]) await request('POST', `/api/rounds/${id}/complete`);
+  await request('POST', `/api/fish/${fish.id}/review`, { signs: 'none' });
+  await request('POST', `/api/rounds/${mixed.id}/assessment`, { tech_health: 'Normal' });
+  // Stale labels on pure-count rounds and counted rows must never reach agreement or screening metrics.
+  await db.update('rounds', pure.id, { tech_health: refer });
+  const [{ id: countedId }] = await db.all('SELECT id FROM fish WHERE round_id = ?', [pure.id]);
+  await db.update('fish', countedId, { tech_signs: 'red_sores' });
+
+  const evaluation = await request('GET', '/api/evaluation?include_demo=false');
+  assert.equal(evaluation.health.n, 1);
+  assert.equal(evaluation.screening.n_reviewed, 1);
+  assert.equal(evaluation.screening.accuracy, 1);
+
+  const fishCsv = await (await fetchBlob('/api/export/fish.csv')).text();
+  const [fishHeader, ...fishRows] = fishCsv.trimEnd().split('\r\n');
+  const fishColumns = fishHeader.split(',');
+  const fishCells = fishRows.map((row) => ['capture_mode', 'cls', 'status'].map((c) => row.split(',')[fishColumns.indexOf(c)]));
+  const countOf = (cells) => fishCells.filter((row) => row.join('|') === cells.join('|')).length;
+  assert.equal(countOf(['auto', 'Healthy', 'Normal']), 1);
+  assert.equal(countOf(['auto', 'Tilapia', 'Counted']), 4);
+  assert.equal(countOf(['batch', 'Tilapia', 'Counted']), 2);
+  assert.equal(countOf(['single', 'Healthy', 'Normal']), 1);
+  assert.equal(fishRows.length, 8);
+
+  const roundsCsv = await (await fetchBlob('/api/export/rounds.csv')).text();
+  const [roundHeader, ...roundRows] = roundsCsv.trimEnd().split('\r\n');
+  const roundColumns = roundHeader.split(',');
+  const byId = Object.fromEntries(roundRows.map((row) => {
+    const cells = row.split(',');
+    return [cells[roundColumns.indexOf('id')], ['capture_mode', 'health', 'tech_health'].map((c) => cells[roundColumns.indexOf(c)])];
+  }));
+  assert.deepEqual(byId[mixed.id], ['auto', 'Normal', 'Normal']);
+  assert.deepEqual(byId[pure.id], ['auto', 'Count only', '']);
+  assert.deepEqual(byId[legacySingle.id], ['single', 'Normal', '']);
+  assert.deepEqual(byId[legacyBatch.id], ['batch', 'Count only', '']);
+});
+
+test('offline legacy single and batch rounds still capture exactly as before', async (t) => {
+  const { state, options } = autoHarness(t);
+  const { request, pond } = await autoRound(t, {
+    ...options,
+    processAutoPhoto: () => assert.fail('Legacy rounds must not use auto vision'),
+  });
+  const single = await request('POST', '/api/rounds', { pond_id: pond.id, capture_mode: 'single' });
+  const fish = await request('POST', `/api/rounds/${single.id}/fish`, {});
+  const sideA = await request('POST', `/api/fish/${fish.id}/photos/A`, batchForm());
+  assert.equal(sideA.fish.cls, 'Healthy');
+  await assert.rejects(request('POST', `/api/rounds/${single.id}/batch-photo`, batchForm()), { status: 400, message: /single-fish photos/ });
+  const batch = await request('POST', '/api/rounds', { pond_id: pond.id, capture_mode: 'batch' });
+  const counted = await request('POST', `/api/rounds/${batch.id}/batch-photo`, batchForm());
+  assert.equal(counted.batch.fish_count, 2);
+  assertCountOnly(counted.round.assessment, 2);
+  await assert.rejects(request('POST', `/api/fish/${counted.round.fish[0].id}/switch-to-batch`), { status: 400 });
+  assert.equal(state.calls.filter(([kind]) => kind === 'auto').length, 0);
 });

@@ -37,6 +37,7 @@ export function CriteriaList({ criteria }) {
 /** The round-level answer first (Health, Harvest readiness, weight, biomass); the working one tap deeper. */
 export function RoundAssessment({ a, live }) {
   const s = a.summary;
+  const screenTotal = s.single_fish_count ?? s.n_fish;
   const provisional = !a.thresholds_confirmed || a.weight_model?.provisional;
   return (
     <div className="stack">
@@ -51,7 +52,7 @@ export function RoundAssessment({ a, live }) {
           <div title={s.count_used ? `Average weight × ${s.count_used} fish` : 'Needs the stocked or counted number of fish'}>
             <dt>Biomass</dt><dd>{fmtNum(s.biomass_kg, 0)}{s.biomass_kg != null && <small>kg</small>}</dd>
           </div>
-          <div><dt>Fish</dt><dd>{s.n_fish}<small>{s.n_screened} screened</small></dd></div>
+          <div><dt>Fish</dt><dd>{screenTotal}<small>{s.n_screened} screened</small></dd></div>
           <div><dt>Mean K</dt><dd>{fmtNum(s.mean_k, 2)}</dd></div>
         </dl>
         {provisional && <p className="subtle"><ProvisionalTag>Provisional</ProvisionalTag> Uses provisional cutoffs or weight model. See “How this was calculated”.</p>}
@@ -74,13 +75,14 @@ export function RoundAssessment({ a, live }) {
           {Object.entries(s.status_counts).map(([k, v]) => (
             <div key={k} className="bar-row">
               <HealthBadge value={k} />
-              <span className="bar-track"><span className={`bar-fill tone-${healthTone(k)}`} style={{ width: `${s.n_fish ? (v / s.n_fish) * 100 : 0}%` }} /></span>
+              <span className="bar-track"><span className={`bar-fill tone-${healthTone(k)}`} style={{ width: `${screenTotal ? (v / screenTotal) * 100 : 0}%` }} /></span>
               <span className="num">{v}</span>
             </div>
           ))}
         </div>
         <p className="subtle">
-          {s.n_screened} of {s.n_fish} fish screened, {s.n_measured} measured. Pond is Watch at {fmtPct(a.thresholds.pond_watch_share)} of
+          {s.n_screened} of {screenTotal} fish screened, {s.n_measured} measured.
+          {s.tilapia_count > 0 ? ` ${s.tilapia_count} tilapia counted in batch photos (excluded from health screening).` : ''} Pond is Watch at {fmtPct(a.thresholds.pond_watch_share)} of
           fish Watch or Refer, and Refer at {fmtPct(a.thresholds.pond_refer_share)} or any referred fish. At least
           {' '}{fmtPct(a.thresholds.min_screened_share)} of sampled fish must be screened; otherwise “No data”.
           {s.count_used ? ` Biomass is average weight × ${s.count_used} fish.` : ''}
