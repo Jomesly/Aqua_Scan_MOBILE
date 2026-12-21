@@ -68,5 +68,24 @@ export function ProvisionalTag({ children = 'Provisional' }) {
   return <span className="tag warn"><FlaskConical size={12} aria-hidden="true" />{children}</span>;
 }
 
+/* Farmer-facing status words for the Home and Pond screens (the stored labels stay as they are). */
+const PLAIN_HEALTH = {
+  Normal: { label: 'Healthy', tone: 'good', Icon: ShieldCheck },
+  Watch: { label: 'Watch', tone: 'moderate', Icon: Eye },
+  [NEEDS_ACTION]: { label: 'Needs care', tone: 'critical', Icon: OctagonAlert },
+  'Count only': { label: 'Count only', tone: 'aqua', Icon: Hash },
+};
+export const plainHealth = (s) => PLAIN_HEALTH[normalizeHealth(s)] || { label: 'Not checked yet', tone: 'unknown', Icon: CircleDashed };
+
+/** Big plain status pill: Healthy, Watch, Needs care, Count only. */
+export function StatusPill({ health }) {
+  const { label, tone, Icon } = plainHealth(health);
+  return (
+    <span className={`status-pill tone-${tone}`}>
+      <Icon size={16} aria-hidden="true" /><span className="sr-only">Status: </span>{label}
+    </span>
+  );
+}
+
 export const healthTone = (s) => (HEALTH[normalizeHealth(s)] || HEALTH['Insufficient data']).tone;
 export const readinessTone = (s) => (READINESS[s] || READINESS['Insufficient data']).tone;

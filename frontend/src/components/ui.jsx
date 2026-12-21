@@ -2,6 +2,7 @@ import {
   Children, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState,
   useSyncExternalStore,
 } from 'react';
+import { motion } from 'framer-motion';
 import { AlertCircle, CheckCircle2, ChevronRight, Info, Loader2, MoreHorizontal, TriangleAlert } from 'lucide-react';
 
 export function Card({ title, hint, icon: Icon, actions, children, className = '', flush = false, as: As = 'section', id }) {
@@ -91,13 +92,19 @@ export function LoadError({ error, onRetry }) {
   );
 }
 
+const PRESS = { scale: 0.97 };
+const PRESS_SPRING = { type: 'spring', stiffness: 500, damping: 30 };
+
 export function Button({ busy, children, icon: Icon, className = '', disabled, ...props }) {
+  const off = Boolean(busy || disabled);
   // `disabled` and `aria-busy` come after the spread, so a caller's props can never re-enable a busy button.
+  // The press spring (docs/DESIGN.md § 6) is framer-motion's; it stands still under reduced motion.
   return (
-    <button className={`btn ${className}`} {...props} disabled={Boolean(busy || disabled)} aria-busy={busy || undefined}>
+    <motion.button className={`btn ${className}`} whileTap={off ? undefined : PRESS} transition={PRESS_SPRING}
+      {...props} disabled={off} aria-busy={busy || undefined}>
       {busy ? <Loader2 size={18} className="spin" aria-hidden="true" /> : Icon ? <Icon size={18} aria-hidden="true" /> : null}
       {children}
-    </button>
+    </motion.button>
   );
 }
 
@@ -183,6 +190,23 @@ export function Disclosure({ summary, meta, children, defaultOpen = false, class
       </summary>
       <div className="disclosure-body">{children}</div>
     </details>
+  );
+}
+
+const SCAN_STEPS = ['Pick pond', 'Scan photos', 'Save'];
+
+/** The scan flow in three plain steps: Pick pond → Scan photos → Save. `current` is 0, 1 or 2. */
+export function ScanSteps({ current }) {
+  return (
+    <ol className="scan-steps" aria-label="Progress">
+      {SCAN_STEPS.map((label, i) => (
+        <li key={label} className={i < current ? 'done' : i === current ? 'now' : ''} aria-current={i === current ? 'step' : undefined}>
+          <b aria-hidden="true">{i < current ? <CheckCircle2 size={16} /> : i + 1}</b>
+          <span>{label}</span>
+          <span className="sr-only">{i < current ? ' (done)' : ''}</span>
+        </li>
+      ))}
+    </ol>
   );
 }
 

@@ -62,12 +62,14 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
 
       await expectNumberedFish(capture);
       await expectTouchTarget(capture.getByRole('button', { name: 'Delete batch 1' }), 'delete batch');
-      const finish = app.getByRole('button', { name: /^Finish/ });
+      const finish = app.getByRole('button', { name: /^Save & finish/ });
       await expectTouchTarget(finish, 'finish round');
       await expectBatchView(app);
 
-      app.once('dialog', (dialog) => dialog.accept());
       await finish.click();
+      const sheet = app.getByRole('dialog');
+      await expect(sheet).toBeVisible();
+      await sheet.getByRole('button', { name: 'Save & finish' }).click();
       const completed = app.getByRole('region', { name: 'Batch photos' });
       await expect(completed.locator('.batch-answer').first()).toHaveText('2 tilapia counted');
       await expectNumberedFish(completed);
@@ -90,7 +92,11 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
 
       await openRoute(app, `/ponds/${pond.id}`, app.getByRole('heading', { name: pond.name, exact: true }));
       await expect(app.getByText('Health: Count only', { exact: true }).first()).toBeVisible();
-      await expect(app.getByText('2 tilapia counted', { exact: true })).toBeVisible();
+      await expect(app.getByText('2 tilapia counted', { exact: true }).first()).toBeVisible();
+      const details = app.locator('details.pond-details');
+      await expect(details).toHaveJSProperty('open', false);
+      await expect(app.getByText(/^No weighed sampling rounds yet\./)).toBeHidden();
+      await details.locator('summary').click();
       await expect(app.getByText(/^No weighed sampling rounds yet\./)).toBeVisible();
       await expectBatchView(app);
     });

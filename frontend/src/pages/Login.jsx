@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ChevronDown, ChevronUp, Cpu, LogIn, RotateCcw, Scale, Server, ShieldCheck, Sprout } from 'lucide-react';
+import { motion, useReducedMotion } from 'framer-motion';
 import { FishMark, ThemeToggle } from '../components/Shell';
 import { Button, Field, Notice } from '../components/ui';
+import { EASE_OUT, SPRING_PRESS, TAP } from '../components/Motion';
 import { probeServerConnection } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { isNativePlatform } from '../lib/mobile';
@@ -20,6 +22,7 @@ export default function Login() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const native = isNativePlatform();
+  const reduce = useReducedMotion();
   const [form, setForm] = useState({ username: '', password: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -118,7 +121,8 @@ export default function Login() {
 
   return (
     <div className="login-wrap">
-      <aside className="login-panel" aria-label="About Tilapiers">
+      <motion.aside className="login-panel" aria-label="About Tilapiers"
+        initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.6, ease: EASE_OUT }}>
         <div className="login-panel-brand">
           <span className="brand-mark lg"><FishMark size={46} /></span>
           <span>Tilapiers</span>
@@ -132,11 +136,13 @@ export default function Login() {
           </ul>
         </div>
         <p className="login-panel-foot">College of Computer Studies · Technological Institute of the Philippines, in cooperation with BFAR</p>
-      </aside>
+      </motion.aside>
       <main className="login-main">
         <Link to="/welcome" className="back-link login-back"><ArrowLeft size={16} aria-hidden="true" />Product overview</Link>
         <div className="login-theme"><ThemeToggle /></div>
-        <div className="login-card">
+        <motion.div className="login-card"
+          initial={reduce ? false : { opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, ease: EASE_OUT, delay: 0.08 }}>
           <div className="login-brand">
             <span className="brand-mark lg"><FishMark size={46} /></span>
             <span>Tilapiers</span>
@@ -215,16 +221,18 @@ export default function Login() {
           {system?.demo_accounts?.length > 0 && (
             <div className="demo-accounts">
               <p className="subtle">Demo mode. Tap below to fill in the demo operator account:</p>
-              <button
+              <motion.button
                 type="button"
                 className="btn block"
+                whileTap={TAP}
+                transition={SPRING_PRESS}
                 onClick={() => setForm({ username: system.demo_accounts[0].username, password: system.demo_accounts[0].password })}
               >
                 Use demo account
-              </button>
+              </motion.button>
             </div>
           )}
-        </div>
+        </motion.div>
         <p className="subtle login-foot">College of Computer Studies · Technological Institute of the Philippines, in cooperation with BFAR</p>
       </main>
     </div>

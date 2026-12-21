@@ -5,7 +5,7 @@ import { displayMatrix, loginDemo, openRoute, setTheme, test } from './fixtures.
 
 const routes = [
   { label: '/', path: () => '/', ready: (page) => page.getByRole('link', { name: 'Start scan', exact: true }) },
-  { label: '/sample', path: () => '/sample', ready: (page) => page.getByRole('button', { name: 'Start round' }) },
+  { label: '/sample', path: () => '/sample', ready: (page) => page.getByRole('button', { name: 'Start scanning' }) },
   { label: 'active draft', path: () => process.env.TILAPIERS_E2E_DRAFT, ready: (page) => page.getByRole('heading', { name: 'Fish F01' }) },
   { label: '/rounds/5 (completed)', path: () => process.env.TILAPIERS_E2E_COMPLETED, ready: (page) => page.getByRole('region', { name: 'Round result' }) },
   { label: '/ponds', path: () => '/ponds', ready: (page) => page.getByRole('heading', { name: 'Your ponds' }) },

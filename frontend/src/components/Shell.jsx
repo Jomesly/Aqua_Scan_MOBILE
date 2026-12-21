@@ -1,21 +1,26 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { motion, useReducedMotion } from 'framer-motion';
 import {
-  BookOpen, Camera, CircleHelp, ClipboardCheck, Info, LayoutDashboard, LogOut, Moon,
-  Settings, Sun, UserRound, Waves,
+  BookOpen, Camera, CircleHelp, ClipboardCheck, Home, LogOut, Moon, Settings, Sun, UserRound, Waves,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { ActionMenu, Loading } from './ui';
 import { UpdateProvider } from './UpdatePrompt';
+import { PageTransition, SPRING_PILL } from './Motion';
 
 /** Brand mark: a Nile tilapia (spiny back fin, barred tail) inside a gold ring that fills toward harvest size. */
 export function FishMark({ size = 34 }) {
   const cut = 'var(--mark-cut, #0b4f4a)';
+  const reduce = useReducedMotion();
   return (
     <svg className="fish-mark" width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" fill="none">
       <circle cx="24" cy="24" r="21" stroke="currentColor" strokeWidth="2.4" opacity=".2" />
-      <circle cx="24" cy="24" r="21" stroke="#f2b84b" strokeWidth="2.4" strokeLinecap="round"
-        pathLength="100" strokeDasharray="68 100" transform="rotate(118 24 24)" />
+      {/* The harvest ring draws itself in once when the mark first appears. */}
+      <motion.circle cx="24" cy="24" r="21" stroke="#f2b84b" strokeWidth="2.4" strokeLinecap="round"
+        transform="rotate(118 24 24)"
+        initial={reduce ? false : { pathLength: 0 }} animate={{ pathLength: 0.68 }}
+        transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1], delay: 0.15 }} />
       <g transform="translate(23.6 24) scale(.9) translate(-24.6 -24.6)">
         <path fill="currentColor" d="M13.2 18.1l1.2-2.5 1.2 1.6 1.4-2.6 1.3 1.9 1.5-2.4 1.4 2.1 1.5-2 1.3 2.1c3.6-.7 7.2.9 9 4.1z" />
         <path fill="currentColor" d="M23 31.2l3.4 3.4c2.2-1 4-2.8 4.8-5.4z" />
@@ -30,49 +35,49 @@ export function FishMark({ size = 34 }) {
   );
 }
 
-function useTheme() {
-  const [theme, setTheme] = useState(() => document.documentElement.getAttribute('data-theme') || 'light');
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    try { localStorage.setItem('theme', theme); } catch { /* private mode */ }
-  }, [theme]);
-  return [theme, setTheme];
+/* One theme store shared by every toggle (top bar, landing, login), so they never disagree. */
+const themeListeners = new Set();
+const readTheme = () => document.documentElement.getAttribute('data-theme') || 'light';
+function writeTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  try { localStorage.setItem('theme', theme); } catch { /* private mode */ }
+  themeListeners.forEach((fn) => fn());
 }
+const subscribeTheme = (fn) => { themeListeners.add(fn); return () => { themeListeners.delete(fn); }; };
 
 export function ThemeToggle() {
-  const [theme, setTheme] = useTheme();
+  const theme = useSyncExternalStore(subscribeTheme, readTheme, () => 'light');
   const next = theme === 'dark' ? 'light' : 'dark';
   return (
-    <button type="button" className="btn ghost icon" onClick={() => setTheme(next)} aria-label={`Switch to ${next} theme`}>
+    <button type="button" className="btn ghost icon" onClick={() => writeTheme(next)} aria-label={`Switch to ${next} theme`}>
       {theme === 'dark' ? <Sun size={20} aria-hidden="true" /> : <Moon size={20} aria-hidden="true" />}
     </button>
   );
 }
 
 const NAV = [
-  { to: '/', label: 'Home', icon: LayoutDashboard, end: true },
-  { to: '/sample', label: 'Scan', icon: Camera },
+  { to: '/', label: 'Home', icon: Home, end: true },
+  { to: '/sample', label: 'Scan', icon: Camera, scan: true },
   { to: '/ponds', label: 'Ponds', icon: Waves },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
 const PAGE_TITLES = [
-  ['/ponds/', 'Pond'], ['/ponds', 'Ponds'], ['/rounds/', 'Sampling round'], ['/sample', 'New sampling round'],
+  ['/ponds/', 'Pond'], ['/ponds', 'Ponds'], ['/rounds/', 'Scan'], ['/sample', 'Start a scan'],
   ['/evaluation', 'Results & accuracy'], ['/settings', 'Settings'], ['/faqs', 'FAQs'], ['/about', 'About Us'],
   ['/profile', 'Profile'],
 ];
-/** One account button: Profile, Theme and Log out, plus the demo-mode note. */
+
+/** One account button: Profile and Log out, plus a plain-language demo note. */
 function AccountMenu({ user, demo, logout }) {
-  const [theme, setTheme] = useTheme();
-  const next = theme === 'dark' ? 'light' : 'dark';
   const header = (
     <>
       <div className="account-who"><strong>{user.full_name}</strong><small>{user.username}</small></div>
       {demo && (
         <p className="account-demo" role="note">
-          <Info size={16} aria-hidden="true" />
-          <span><strong>Demo mode.</strong> The seeded ponds and past rounds are example data, labeled “Demo data”.
-            Photos you upload are processed for real.</span>
+          <ClipboardCheck size={16} aria-hidden="true" />
+          <span><strong>Example data is loaded.</strong> The two example ponds and their past checks are labeled
+            “Demo data”. Photos you take are checked for real.</span>
         </p>
       )}
     </>
@@ -82,11 +87,10 @@ function AccountMenu({ user, demo, logout }) {
       className="account-menu"
       label={`Account: ${user.full_name}${demo ? ' (demo mode)' : ''}`}
       triggerClassName="btn ghost icon account-btn"
-      triggerContent={<><UserRound size={20} aria-hidden="true" />{demo && <span className="account-dot" aria-hidden="true" />}</>}
+      triggerContent={<UserRound size={20} aria-hidden="true" />}
       header={header}
       items={[
         { label: 'Profile', icon: UserRound, render: (p) => <Link to="/profile" {...p} /> },
-        { label: theme === 'dark' ? 'Light theme' : 'Dark theme', icon: theme === 'dark' ? Sun : Moon, onClick: () => setTheme(next) },
         { label: 'Log out', icon: LogOut, onClick: logout, danger: true },
       ]}
     />
@@ -94,9 +98,36 @@ function AccountMenu({ user, demo, logout }) {
 }
 
 // Results & accuracy is reached from Settings, so Settings stays highlighted there.
-const navClass = (to, path) => ({ isActive }) => (isActive || (to === '/settings' && path.startsWith('/evaluation')) ? 'active' : '');
+const isActiveFor = (to, path, isActive) => isActive || (to === '/settings' && path.startsWith('/evaluation'));
 
 const pageTitle = (path) => (path === '/' ? 'Home' : (PAGE_TITLES.find(([p]) => path.startsWith(p)) || ['', ''])[1]);
+
+/** The four main destinations; the active one carries a spring pill that glides between items. */
+function NavItems({ variant, path }) {
+  const bottom = variant === 'bottom';
+  return NAV.map(({ to, label, icon: Icon, end, scan }) => (
+    <NavLink
+      key={to}
+      to={to}
+      end={end}
+      aria-label={bottom ? label : undefined}
+      className={({ isActive }) => [isActiveFor(to, path, isActive) ? 'active' : '', scan ? 'nav-scan' : ''].filter(Boolean).join(' ')}
+    >
+      {({ isActive }) => (
+        <>
+          {isActiveFor(to, path, isActive) && !(bottom && scan) && (
+            <motion.span className="nav-pill" layoutId={bottom ? 'bottomnav-pill' : 'sidenav-pill'}
+              transition={SPRING_PILL} aria-hidden="true" />
+          )}
+          {bottom && scan
+            ? <span className="nav-scan-bubble" aria-hidden="true"><Icon size={24} /></span>
+            : <Icon size={bottom ? 22 : 19} aria-hidden="true" />}
+          <span className="nav-label" aria-hidden={bottom ? 'true' : undefined}>{label}</span>
+        </>
+      )}
+    </NavLink>
+  ));
+}
 
 export default function Shell() {
   const { user, system, loading, logout } = useAuth();
@@ -106,6 +137,8 @@ export default function Shell() {
     if (location.pathname === '/') return <Navigate to="/welcome" replace />;
     return <Navigate to={`/login?next=${encodeURIComponent(location.pathname)}`} replace />;
   }
+  const path = location.pathname;
+  const demo = Boolean(system?.demo);
 
   return (
     <>
@@ -117,15 +150,10 @@ export default function Shell() {
             <span>Tilapiers<small>Fish health · weight · harvest</small></span>
           </Link>
           <nav className="sidenav">
-            {NAV.map(({ to, label, icon: Icon, end }) => (
-              <NavLink key={to} to={to} end={end} className={navClass(to, location.pathname)}>
-                <Icon size={19} aria-hidden="true" />
-                {label}
-              </NavLink>
-            ))}
+            <NavItems variant="side" path={path} />
             <span className="sidenav-label">Help</span>
-            <NavLink to="/faqs"><CircleHelp size={19} aria-hidden="true" />FAQs</NavLink>
-            <NavLink to="/about"><BookOpen size={19} aria-hidden="true" />About Us</NavLink>
+            <NavLink to="/faqs"><CircleHelp size={19} aria-hidden="true" /><span className="nav-label">FAQs</span></NavLink>
+            <NavLink to="/about"><BookOpen size={19} aria-hidden="true" /><span className="nav-label">About Us</span></NavLink>
           </nav>
           <div className="sidebar-foot">
             <Link to="/profile" className="user-chip">
@@ -144,32 +172,23 @@ export default function Shell() {
             <Link to="/" className="brand brand-mobile" aria-label="Tilapiers home">
               <span className="brand-mark"><FishMark /></span>
             </Link>
-            <span className="topbar-title">{pageTitle(location.pathname)}</span>
-            {system?.demo && (
-              <span className="demo-pill" role="note" tabIndex={0}>
-                <Info size={14} aria-hidden="true" />
-                Demo mode
-                <span className="demo-pill-tip">The two seeded ponds and their past rounds are example data, labeled
-                  “Demo data”. Photos you upload are processed for real.</span>
-              </span>
-            )}
+            <span className="topbar-title">{pageTitle(path)}</span>
+            {demo && <span className="demo-badge">Demo<span className="sr-only"> data is loaded</span></span>}
             <span className="topbar-spacer" />
-            <AccountMenu user={user} demo={Boolean(system?.demo)} logout={logout} />
+            <ThemeToggle />
+            <AccountMenu user={user} demo={demo} logout={logout} />
           </header>
           <main id="main" className="content" tabIndex={-1}>
             <UpdateProvider>
-              <Outlet />
+              <PageTransition routeKey={path}>
+                <Outlet />
+              </PageTransition>
             </UpdateProvider>
           </main>
         </div>
 
         <nav className="bottomnav" aria-label="Main navigation">
-          {NAV.map(({ to, label, icon: Icon, end }) => (
-            <NavLink key={to} to={to} end={end} aria-label={label} className={navClass(to, location.pathname)}>
-              <Icon size={22} aria-hidden="true" />
-              <span aria-hidden="true">{label}</span>
-            </NavLink>
-          ))}
+          <NavItems variant="bottom" path={path} />
         </nav>
       </div>
     </>

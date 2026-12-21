@@ -16,10 +16,10 @@ function ScrollTable({ label, children }) {
   );
 }
 
-function Confusion({ m, rowLabel = 'System', colLabel = 'Your check' }) {
+function Confusion({ m, rowLabel = 'System', colLabel = 'Your check', label }) {
   if (!m?.n) return <p className="muted small">No paired assessments yet.</p>;
   return (
-    <div className="table-wrap" role="region" aria-label={`${rowLabel} vs ${colLabel}`} tabIndex={0}>
+    <div className="table-wrap" role="region" aria-label={`${label ? `${label}: ` : ''}${rowLabel} vs ${colLabel}`} tabIndex={0}>
       <table className="confusion">
         <caption className="sr-only">Rows: {rowLabel}. Columns: {colLabel}.</caption>
         <thead>
@@ -145,7 +145,7 @@ export default function Evaluation() {
             <Stat label="Weighted κ" value={fmtNum(data.health.kappa_w, 3)} />
             <Stat label="Needs-action recall" value={fmtPct(data.health.refer_recall, 1)} />
           </div>
-          <Confusion m={data.health} />
+          <Confusion m={data.health} label="Health status" />
         </Card>
         <Card title="Harvest readiness agreement" icon={Target} hint="“Size reached, health review” is compared as Approaching">
           <div className="stats three">
@@ -153,7 +153,7 @@ export default function Evaluation() {
             <Stat label="Weighted κ" value={fmtNum(data.readiness.kappa_w, 3)} />
             <Stat label="Rounds" value={data.readiness.n} />
           </div>
-          <Confusion m={data.readiness} />
+          <Confusion m={data.readiness} label="Harvest readiness" />
         </Card>
       </div>
 

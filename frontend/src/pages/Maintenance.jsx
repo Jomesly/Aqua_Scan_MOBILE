@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ChevronLeft, ChevronRight, Database, Download, FileText, FlaskConical, RefreshCw, RotateCcw, Save, Scale,
-  SlidersHorizontal, Upload,
+  SlidersHorizontal, SunMoon, Upload, UserRound,
 } from 'lucide-react';
 import { Button, Card, Disclosure, Field, LoadError, Loading, Notice, Segmented, useToast } from '../components/ui';
+import { useConfirm } from '../components/Motion';
+import { ThemeToggle } from '../components/Shell';
 import { ApiLink } from '../components/ApiMedia';
 import { ProvisionalTag } from '../components/Status';
 import { useAppUpdates } from '../components/UpdatePrompt';
@@ -12,12 +14,24 @@ import { api, useResource } from '../lib/api';
 import { fmtDateTime, fmtNum } from '../lib/format';
 
 const SECTIONS = [
-  { key: 'cutoffs', label: 'Cutoffs', hint: 'Health and harvest-readiness thresholds', icon: SlidersHorizontal },
-  { key: 'weight', label: 'Weight model', hint: 'Length–weight curve and fitting', icon: Scale },
-  { key: 'backup', label: 'Backup & restore', hint: 'Download or restore all records and photos', icon: Database },
-  { key: 'content', label: 'Help pages', hint: 'Edit the FAQs and About Us pages', icon: FileText },
-  { key: 'updates', label: 'App updates', hint: 'Installed version and check for updates', icon: RefreshCw },
+  { key: 'updates', group: 'general', label: 'App updates', hint: 'Installed version and check for updates', icon: RefreshCw },
+  { key: 'backup', group: 'general', label: 'Backup & restore', hint: 'Save or bring back all records and photos', icon: Database },
+  { key: 'content', group: 'general', label: 'Help pages', hint: 'Edit the FAQs and About Us pages', icon: FileText },
+  { key: 'cutoffs', group: 'advanced', label: 'Detection cutoffs', hint: 'Health and harvest-readiness thresholds', icon: SlidersHorizontal },
+  { key: 'weight', group: 'advanced', label: 'Weight model', hint: 'Length–weight curve and fitting', icon: Scale },
 ];
+
+function SettingsRow({ to, icon: Icon, label, hint }) {
+  return (
+    <li>
+      <Link to={to} className="settings-row">
+        <Icon size={20} aria-hidden="true" />
+        <span><strong>{label}</strong><small>{hint}</small></span>
+        <ChevronRight size={18} aria-hidden="true" className="settings-chev" />
+      </Link>
+    </li>
+  );
+}
 
 function useAction() {
   const [busy, setBusy] = useState(null);
@@ -115,11 +129,14 @@ function WeightModel() {
   const { data, error, loading, reload } = useResource('/api/weight-model');
   const [demo, setDemo] = useState(false);
   const act = useAction();
+  const confirm = useConfirm();
   if (loading && !data) return <Loading />;
   if (error) return <LoadError error={error} onRetry={reload} />;
   const fit = async () => { if (await act.run('fit', () => api.post('/api/weight-model/fit', { include_demo: demo }), 'Weight model fitted')) reload(); };
   const reset = async () => {
-    if (!window.confirm('Go back to the provisional length–weight curve?')) return;
+    if (!(await confirm({
+      title: 'Reset the weight model?', message: 'Go back to the provisional length–weight curve?', confirmLabel: 'Reset', tone: 'danger',
+    }))) return;
     await act.run('reset', () => api.post('/api/weight-model/reset'), 'Using the provisional curve');
     reload();
   };
@@ -166,9 +183,15 @@ function WeightModel() {
 // ---------------------------------------------------------------- backup
 function Backup() {
   const act = useAction();
+  const confirm = useConfirm();
   const [file, setFile] = useState(null);
   const restore = async () => {
-    if (!file || !window.confirm('Restoring replaces ALL current records and photos with the backup. Continue?')) return;
+    if (!file || !(await confirm({
+      title: 'Restore this backup?',
+      message: 'Restoring replaces ALL current records and photos with the backup. Continue?',
+      confirmLabel: 'Restore backup',
+      tone: 'danger',
+    }))) return;
     const fd = new FormData();
     fd.append('file', file);
     if (await act.run('restore', () => api.form('/api/restore', fd), 'Backup restored')) window.location.assign('/');
@@ -282,24 +305,28 @@ export default function Maintenance() {
         <span className="eyebrow">Settings</span>
         <h1>Settings</h1>
       </div>
-      <nav aria-label="Settings sections">
-        <ul className="settings-index card flush">
-          {SECTIONS.map(({ key, label, hint, icon: Icon }) => (
-            <li key={key}>
-              <Link to={`/settings?tab=${key}`} className="settings-row">
-                <Icon size={20} aria-hidden="true" />
-                <span><strong>{label}</strong><small>{hint}</small></span>
-                <ChevronRight size={18} aria-hidden="true" className="settings-chev" />
-              </Link>
-            </li>
+      <nav aria-label="Settings sections" className="settings-groups">
+        <h2 className="section-label" id="settings-general">General &amp; everyday</h2>
+        <ul className="settings-index card flush" aria-labelledby="settings-general">
+          {SECTIONS.filter((s) => s.group === 'general').map(({ key, label, hint, icon }) => (
+            <SettingsRow key={key} to={`/settings?tab=${key}`} icon={icon} label={label} hint={hint} />
           ))}
+          <SettingsRow to="/profile" icon={UserRound} label="Profile" hint="Your name and password" />
           <li>
-            <Link to="/evaluation" className="settings-row">
-              <FlaskConical size={20} aria-hidden="true" />
-              <span><strong>Results &amp; accuracy</strong><small>Benchmarks, agreement with your checks, CSV exports</small></span>
-              <ChevronRight size={18} aria-hidden="true" className="settings-chev" />
-            </Link>
+            <div className="settings-row settings-row-static">
+              <SunMoon size={20} aria-hidden="true" />
+              <span><strong>Light or dark screen</strong><small>Dark is easier on the eyes at night</small></span>
+              <ThemeToggle />
+            </div>
           </li>
+        </ul>
+
+        <h2 className="section-label" id="settings-advanced">Advanced &amp; thesis tools</h2>
+        <ul className="settings-index card flush" aria-labelledby="settings-advanced">
+          <SettingsRow to="/evaluation" icon={FlaskConical} label="Results & accuracy" hint="Benchmarks, agreement with your checks, CSV exports" />
+          {SECTIONS.filter((s) => s.group === 'advanced').map(({ key, label, hint, icon }) => (
+            <SettingsRow key={key} to={`/settings?tab=${key}`} icon={icon} label={label} hint={hint} />
+          ))}
         </ul>
       </nav>
     </div>

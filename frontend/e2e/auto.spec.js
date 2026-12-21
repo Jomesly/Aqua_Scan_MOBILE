@@ -42,14 +42,14 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
     test.use({ viewport });
 
     test('New round has no Single/Batch toggle and starts an automatic round', async ({ app }) => {
-      const start = app.getByRole('button', { name: 'Start round' });
+      const start = app.getByRole('button', { name: 'Start scanning' });
       await openRoute(app, '/sample?pond=1', start);
       await expect(app.getByRole('radiogroup', { name: 'Capture mode' })).toHaveCount(0);
       await expect(app.getByRole('radio', { name: 'Single fish' })).toHaveCount(0);
       await expect(app.getByRole('radio', { name: 'Batch photo' })).toHaveCount(0);
       await expect(app.getByText('How will you photograph the fish?')).toHaveCount(0);
       await expect(app.getByText(/automatically screens a single fish for lesions or counts multiple tilapia/)).toBeVisible();
-      await expectTouchTarget(start, 'start round');
+      await expectTouchTarget(start, 'start scanning');
       await start.click();
       await expect(app).toHaveURL(/\/rounds\/(\d+)$/);
       const roundId = new URL(app.url()).pathname.split('/').pop();
@@ -65,7 +65,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       const takePhoto = capture.locator('label[for="auto-photo-input"]');
       await expect(takePhoto).toHaveText('Take or choose photo');
       await expectTouchTarget(takePhoto, 'auto photo input');
-      await expect(app.getByRole('button', { name: /^Finish/ })).toBeDisabled();
+      await expect(app.getByRole('button', { name: /^Save & finish/ })).toBeDisabled();
 
       await capture.locator('#auto-photo-input').setInputFiles(singleHealthy);
       await expect(detected).toHaveText(/^Detected single fish: Healthy \d+%$/, { timeout: 60_000 });
@@ -86,7 +86,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await expect(batchCard).toHaveCount(1);
       await expect(batchCard.locator('.batch-answer')).toHaveText(/^\d+ tilapia counted$/);
       await expect(app.getByRole('region', { name: 'Round tilapia count' })).toContainText('Batch total:');
-      const toSingle = batchCard.getByRole('button', { name: 'Only 1 fish? Screen for lesions' });
+      const toSingle = batchCard.getByRole('button', { name: 'Only 1 fish? Check health' });
       await expectTouchTarget(toSingle, 'switch to single');
       await expect(batchCard.getByRole('button', { name: 'Delete batch 1' })).toBeVisible();
       await expect(app.getByRole('main').getByText(/needs action|0 healthy|0 flagged/i)).toHaveCount(0);
@@ -98,8 +98,10 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await expect(app.locator('.fish-card')).toHaveCount(1);
       expect((await apiJSON(app.request, 'get', `/rounds/${round.id}`)).fish).toHaveLength(1);
 
-      app.once('dialog', (dialog) => dialog.accept());
-      await app.getByRole('button', { name: /^Finish/ }).click();
+      await app.getByRole('button', { name: /^Save & finish/ }).click();
+      const finishSheet = app.getByRole('dialog');
+      await expect(finishSheet).toBeVisible();
+      await finishSheet.getByRole('button', { name: 'Save & finish' }).click();
       await expect(app.getByRole('heading', { name: 'Sampled fish' })).toBeVisible();
       const completed = await apiJSON(app.request, 'get', `/rounds/${round.id}`);
       expect([completed.status, completed.capture_mode]).toEqual(['completed', 'auto']);
@@ -118,7 +120,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await image.scrollIntoViewIfNeeded();
       await expect.poll(() => image.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
       await expect(app.getByRole('region', { name: 'Round tilapia count' })).toContainText('Batch total: 2 tilapia counted');
-      await expect(app.getByRole('button', { name: /^Finish/ })).toBeEnabled();
+      await expect(app.getByRole('button', { name: /^Save & finish/ })).toBeEnabled();
       await expect(app.getByRole('main').getByText(/needs action|0 healthy|0 flagged/i)).toHaveCount(0);
       await expectCleanLayout(app);
 
@@ -128,11 +130,12 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await expect(app.locator('.fish-card')).toHaveCount(1);
       await expect(app.getByRole('region', { name: 'Round tilapia count' })).toContainText('Batch total: 2 tilapia counted');
 
-      let confirmation = '';
-      app.once('dialog', (dialog) => { confirmation = dialog.message(); dialog.accept(); });
-      await app.getByRole('button', { name: /^Finish/ }).click();
+      await app.getByRole('button', { name: /^Save & finish/ }).click();
+      const sheet = app.getByRole('dialog');
+      await expect(sheet).toBeVisible();
+      await expect(sheet).toContainText(/1 single fish\) and batch count \(2 tilapia counted\)/);
+      await sheet.getByRole('button', { name: 'Save & finish' }).click();
       await expect(app.getByRole('region', { name: 'Batch photos' })).toBeVisible();
-      expect(confirmation).toMatch(/1 single fish\) and batch count \(2 tilapia counted\)/);
       const completed = await apiJSON(app.request, 'get', `/rounds/${round.id}`);
       expect(completed.status).toBe('completed');
       expect(completed.assessment.summary).toMatchObject({ n_fish: 3, single_fish_count: 1, tilapia_count: 2 });

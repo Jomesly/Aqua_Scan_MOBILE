@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Camera, Loader2 } from 'lucide-react';
+import { motion, useReducedMotion } from 'framer-motion';
+import { Camera, Fish, Loader2, Users } from 'lucide-react';
 import { Button, Card, Notice } from './ui';
 import { BatchResult } from './BatchCapture';
+import { ScanningOverlay, useConfirm, useObjectUrl } from './Motion';
 import { api } from '../lib/api';
 import { fishCamera } from '../lib/camera';
 import { formatBatchAnswer } from '../lib/batchPostProcess';
@@ -17,6 +19,25 @@ function singleAnnouncement(fish) {
   return `Detected single fish (${fish?.code || 'new fish'})`;
 }
 
+/** Four aqua corners that breathe gently: "aim here". Decorative only. */
+function Viewfinder() {
+  const reduce = useReducedMotion();
+  return (
+    <div className="viewfinder" aria-hidden="true">
+      {['tl', 'tr', 'bl', 'br'].map((c) => (
+        <motion.span
+          key={c}
+          className={`vf-corner vf-${c}`}
+          initial={reduce ? false : { scale: 1.25, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ type: 'spring', stiffness: 260, damping: 18, delay: 0.1 }}
+        />
+      ))}
+      <span className="vf-center"><Camera size={30} /></span>
+    </div>
+  );
+}
+
 /**
  * Automatic Single-Fish vs. Batch-Photo capture UI for `capture_mode === 'auto'` draft rounds.
  * One primary button handles both single-fish lesion screening and multi-fish tilapia counting,
@@ -29,20 +50,24 @@ export default function AutoCapture({
   onAnnounce,
   renderSingleFish,
 }) {
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(null);
   const [deletingBatchId, setDeletingBatchId] = useState(null);
   const [switchingId, setSwitchingId] = useState(null);
   const [latestKey, setLatestKey] = useState(null);
   const [detectedMsg, setDetectedMsg] = useState(null);
   const [err, setErr] = useState(null);
+  const previewUrl = useObjectUrl(pending);
   const useNativeCamera = fishCamera.isAvailable();
   const batches = [...(round.batches || [])].reverse();
 
   const upload = async (file) => {
     if (!file) return;
     setBusy(true);
+    setPending(typeof Blob !== 'undefined' && file instanceof Blob ? file : null);
     setErr(null);
-    onAnnounce?.('Analyzing photo…');
+    onAnnounce?.('Checking your photo…');
     const fd = new FormData();
     fd.append('file', file);
     try {
@@ -70,9 +95,10 @@ export default function AutoCapture({
       }
     } catch (ex) {
       setErr(ex.message);
-      onAnnounce?.(`Photo analysis failed. ${ex.message}`);
+      onAnnounce?.(`Photo check failed. ${ex.message}`);
     } finally {
       setBusy(false);
+      setPending(null);
     }
   };
 
@@ -95,7 +121,13 @@ export default function AutoCapture({
   };
 
   const removeBatch = async (batch) => {
-    if (!window.confirm(`Delete batch ${batch.n} and its ${batch.fish_count} fish?`)) return;
+    const ok = await confirm({
+      title: `Delete batch ${batch.n}?`,
+      message: `Delete batch ${batch.n} and its ${batch.fish_count} fish?`,
+      confirmLabel: 'Delete batch',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setDeletingBatchId(batch.id);
     setErr(null);
     try {
@@ -129,9 +161,12 @@ export default function AutoCapture({
 
   const switchFishToBatch = async (fish) => {
     const hasExtraData = (fish.sides ?? 0) > 1 || fish.scale_weight_g != null || fish.ruler_length_cm != null;
-    if (hasExtraData && !window.confirm(
-      `Switch fish ${fish.code} to a batch photo? Its Side B photo and manual measurements will be removed.`,
-    )) {
+    if (hasExtraData && !(await confirm({
+      title: 'Count this photo as a batch?',
+      message: `Switch fish ${fish.code} to a batch photo? Its Side B photo and manual measurements will be removed.`,
+      confirmLabel: 'Count as batch',
+      tone: 'danger',
+    }))) {
       return;
     }
     setSwitchingId(`fish-${fish.id}`);
@@ -153,20 +188,24 @@ export default function AutoCapture({
   };
 
   const hasItems = batches.length > 0 || singleFish.length > 0;
+  const takeLabel = hasItems ? 'Take or choose another photo' : 'Take or choose photo';
 
   return (
     <div className="stack auto-capture">
-      <section className="card batch-capture" aria-labelledby="auto-capture-title">
+      <section className="card batch-capture capture-hero" aria-labelledby="auto-capture-title">
         <h2 id="auto-capture-title">Take or choose photo</h2>
-        <p className="small muted auto-hint">
-          1 fish → lesion screening · 2+ fish → tilapia counting
-        </p>
+        <p className="small muted auto-hint">Point the camera at one fish, or at a group of fish side by side.</p>
+        {busy ? <ScanningOverlay src={previewUrl} /> : <Viewfinder />}
+        <ul className="capture-chips" aria-label="What happens to your photo">
+          <li><Fish size={16} aria-hidden="true" />1 fish → Health check</li>
+          <li><Users size={16} aria-hidden="true" />2+ fish → Count tilapia</li>
+        </ul>
         {useNativeCamera ? (
-          <Button className="primary batch-take" icon={Camera} busy={busy} onClick={captureNative}>
-            {hasItems ? 'Take or choose another photo' : 'Take or choose photo'}
+          <Button className={`${hasItems ? '' : 'primary'} batch-take`} icon={Camera} busy={busy} onClick={captureNative}>
+            {takeLabel}
           </Button>
         ) : (
-          <label htmlFor={INPUT_ID} className={`btn primary batch-take ${busy ? 'is-busy' : ''}`} aria-disabled={busy || undefined}>
+          <label htmlFor={INPUT_ID} className={`btn ${hasItems ? '' : 'primary'} batch-take ${busy ? 'is-busy' : ''}`} aria-disabled={busy || undefined}>
             <input
               id={INPUT_ID}
               className="sr-only"
@@ -176,11 +215,10 @@ export default function AutoCapture({
               onChange={fromInput}
               disabled={busy}
             />
-            {busy ? <Loader2 size={18} className="spin" aria-hidden="true" /> : <Camera size={18} aria-hidden="true" />}
-            {hasItems ? 'Take or choose another photo' : 'Take or choose photo'}
+            {busy ? <Loader2 size={20} className="spin" aria-hidden="true" /> : <Camera size={20} aria-hidden="true" />}
+            {takeLabel}
           </label>
         )}
-        {busy ? <p className="small muted" role="status">Analyzing photo…</p> : null}
         {!busy && detectedMsg ? <p className="small auto-detected" role="status">{detectedMsg}</p> : null}
         {err ? <Notice kind="error">{err}</Notice> : null}
       </section>

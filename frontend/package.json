@@ -1,7 +1,7 @@
 {
   "name": "tilapiers-frontend",
   "private": true,
-  "version": "2.2.0",
+  "version": "2.3.0",
   "aquascan": {
     "versionCode": 7
   },
@@ -10,7 +10,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "eslint src/lib src/offline src/components/ApiMedia.jsx src/components/UpdatePrompt.jsx src/components/BatchCapture.jsx src/components/AutoCapture.jsx src/pages/NewRound.jsx src/pages/Login.jsx src/pages/Round.jsx src/main.jsx",
+    "lint": "eslint src/lib src/offline src/components/ApiMedia.jsx src/components/UpdatePrompt.jsx src/components/BatchCapture.jsx src/components/AutoCapture.jsx src/components/Motion.jsx src/components/Shell.jsx src/components/Status.jsx src/components/ui.jsx src/pages/Dashboard.jsx src/pages/Pond.jsx src/pages/Maintenance.jsx src/pages/Landing.jsx src/pages/NewRound.jsx src/pages/Login.jsx src/pages/Round.jsx src/main.jsx",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/**/*.test.js\"",
     "e2e": "playwright test",
@@ -26,6 +26,7 @@
     "@capgo/capacitor-updater": "^9.1.1",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
+    "framer-motion": "^12.43.0",
     "lucide-react": "^0.460.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

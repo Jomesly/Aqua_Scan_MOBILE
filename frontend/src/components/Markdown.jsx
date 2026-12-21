@@ -43,6 +43,10 @@ export default function Markdown({ text }) {
     else blocks.push({ type: 'p', text: line, n });
   });
   flush();
+  // The page title is the h1, so the shallowest heading in the text becomes h2 (no skipped levels).
+  const levels = blocks.filter((b) => /^h\d$/.test(b.type)).map((b) => Number(b.type[1]));
+  const shift = levels.length ? Math.min(...levels) - 2 : 0;
+  if (shift > 0) blocks.forEach((b) => { if (/^h\d$/.test(b.type)) b.type = `h${Number(b.type[1]) - shift}`; });
   return (
     <div className="prose">
       {blocks.map((b, i) => {

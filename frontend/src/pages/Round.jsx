@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { motion, useReducedMotion } from 'framer-motion';
 import {
-  ArrowLeftRight, Camera, CheckCheck, ChevronLeft, Download, ImageOff, Loader2, Plus, RotateCcw,
-  Ruler, Scale, Trash2, TriangleAlert,
+  ArrowLeftRight, Camera, CheckCheck, ChevronLeft, Download, Droplet, Eraser, ImageOff, Loader2, Plus, RotateCcw,
+  Ruler, Scale, ShieldCheck, Trash2, TriangleAlert,
 } from 'lucide-react';
 import {
-  ActionMenu, Button, Card, Disclosure, LoadError, Loading, ResponsiveList, useToast,
+  ActionMenu, Button, Card, Disclosure, LoadError, Loading, ResponsiveList, ScanSteps, useToast,
 } from '../components/ui';
+import { EASE_OUT, useConfirm } from '../components/Motion';
 import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { ClassBadge, DemoTag, HealthBadge } from '../components/Status';
 import { RoundAssessment } from '../components/Assessment';
@@ -78,7 +80,7 @@ function PhotoSlot({ fish, side, onDone, onBusyChange, onAnnounce, disabled }) {
       ) : (
         <span className="ph-inner"><Camera size={26} aria-hidden="true" /><span>Side {side}</span><small>Tap to take photo</small></span>
       )}
-      {busy && <span className="photo-busy"><Loader2 size={22} className="spin" aria-hidden="true" />Checking and screening…</span>}
+      {busy && <span className="photo-busy"><span className="photo-busy-beam" aria-hidden="true" /><Loader2 size={22} className="spin" aria-hidden="true" />Checking photo…</span>}
     </>
   );
 
@@ -154,12 +156,57 @@ function Measure({ fish }) {
   );
 }
 
+const VERDICTS = {
+  Healthy: {
+    title: 'Healthy tilapia', tone: 'good', Icon: ShieldCheck,
+    guide: 'No skin problems were seen. Keep up your usual pond care.',
+  },
+  'Skin erosion': {
+    title: 'Skin erosion found', tone: 'critical', Icon: Eraser,
+    guide: 'Look closely at this fish and its pond mates, and ask a fish health officer if more fish show it.',
+  },
+  'Red sores': {
+    title: 'Red sores found', tone: 'critical', Icon: Droplet,
+    guide: 'Separate this fish if you can, check the water, and ask a fish health officer for advice.',
+  },
+};
+
+/** The single-fish answer in plain words, with how sure the check is as a bar that fills in. */
+function Verdict({ cls, conf }) {
+  const reduce = useReducedMotion();
+  const v = VERDICTS[cls];
+  if (!v) return null;
+  const pct = conf != null ? Math.round(conf * 100) : null;
+  return (
+    <div className={`verdict tone-${v.tone}`}>
+      <div className="verdict-head">
+        <span className="verdict-icon" aria-hidden="true"><v.Icon size={22} /></span>
+        <h3 className="verdict-title">{v.title}</h3>
+      </div>
+      {pct != null && (
+        <div className="verdict-sure">
+          <span className="verdict-sure-label">How sure: {pct}%</span>
+          <span className="verdict-bar" aria-hidden="true">
+            <motion.span
+              className="verdict-bar-fill"
+              initial={reduce ? false : { scaleX: 0 }}
+              animate={{ scaleX: Math.min(1, Math.max(0, conf)) }}
+              transition={{ duration: 0.7, ease: EASE_OUT, delay: 0.1 }}
+            />
+          </span>
+        </div>
+      )}
+      <p className="verdict-guide">{v.guide}</p>
+    </div>
+  );
+}
+
 function isBatchFish(f, captureMode) {
   return captureMode === 'batch' || (f.photos || []).some((p) => Boolean(p.batch));
 }
 
 function FishCapture({
-  fish, onChange, onDelete, onAnnounce, onSwitchToBatch, switchingToBatch = false, highlight = false,
+  fish, onChange, onDelete, onAnnounce, onSwitchToBatch, switchingToBatch = false, highlight = false, plain = false,
 }) {
   const [vals, setVals] = useState({ scale_weight_g: fish.scale_weight_g ?? '', ruler_length_cm: fish.ruler_length_cm ?? '' });
   const [busySides, setBusySides] = useState({ A: false, B: false });
@@ -185,23 +232,32 @@ function FishCapture({
       <PhotoChecks fish={fish} />
       {!uploading && fish.photos.some((p) => p.ok) && (
         <div className="fish-result">
-          <div className="row wrap gap-s">
-            <ClassBadge cls={fish.cls} conf={fish.conf} />
-            <HealthBadge value={fish.status} />
-            {fish.sides < 2 && <span className="tag warn">{fish.sides} of 2 photos</span>}
-          </div>
+          <Verdict cls={fish.cls} conf={fish.conf} />
+          {/* Automatic rounds show the plain verdict only; the stored labels and reasons stay one tap away. */}
+          {(!plain || !VERDICTS[fish.cls]) && (
+            <div className="row wrap gap-s">
+              <ClassBadge cls={fish.cls} conf={fish.conf} />
+              <HealthBadge value={fish.status} />
+              {fish.sides < 2 && <span className="tag warn">{fish.sides} of 2 photos</span>}
+            </div>
+          )}
           <Measure fish={fish} />
-          {fish.reasons.length > 0 && <ul className="reasons">{fish.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+          {fish.reasons.length > 0 && (plain ? (
+            <Disclosure card={false} className="tech-details" summary="Technical details">
+              <div className="row wrap gap-s"><ClassBadge cls={fish.cls} conf={fish.conf} /><HealthBadge value={fish.status} /></div>
+              <ul className="reasons">{fish.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+            </Disclosure>
+          ) : <ul className="reasons">{fish.reasons.map((r) => <li key={r}>{r}</li>)}</ul>)}
         </div>
       )}
       {onSwitchToBatch && (
         <div className="row wrap gap-s mode-switch-row">
-          <Button className="sm ghost" icon={ArrowLeftRight} busy={switchingToBatch} disabled={uploading} onClick={onSwitchToBatch}>
+          <Button className="sm switch-pill" icon={ArrowLeftRight} busy={switchingToBatch} disabled={uploading} onClick={onSwitchToBatch}>
             Multiple fish? Count as batch
           </Button>
         </div>
       )}
-      <Disclosure card={false} className="manual" summary="Manual measurements (optional)" meta={manualMeta}>
+      <Disclosure card={false} className="manual" summary="Add weight & length (optional)" meta={manualMeta}>
         <div className="form-grid two compact">
           <label className="field">
             <span className="label-text"><Scale size={14} aria-hidden="true" /> Scale weight (g)</span>
@@ -219,11 +275,10 @@ function FishCapture({
   );
 }
 
-const STEPS = ['Round details', 'Photograph and weigh', 'Complete'];
-
 function Capture({ round, reload, setRound }) {
   const navigate = useNavigate();
   const toast = useToast();
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(null);
   const [announcement, setAnnouncement] = useState('');
   const replaceFish = (f) => setRound({ ...round, fish: round.fish.map((x) => (x.id === f.id ? f : x)) });
@@ -239,7 +294,9 @@ function Capture({ round, reload, setRound }) {
     } finally { setBusy(null); }
   };
   const removeFish = async (f) => {
-    if (!window.confirm(`Remove fish ${f.code} and its photos?`)) return;
+    if (!(await confirm({
+      title: `Remove fish ${f.code}?`, message: `Remove fish ${f.code} and its photos?`, confirmLabel: 'Remove fish', tone: 'danger',
+    }))) return;
     await api.del(`/api/fish/${f.id}`);
     reload();
   };
@@ -262,7 +319,7 @@ function Capture({ round, reload, setRound }) {
     } else {
       msg = 'Complete this round? The statuses will be saved and the round can no longer be edited.';
     }
-    if (!window.confirm(msg)) return;
+    if (!(await confirm({ title: 'Save and finish this scan?', message: msg, confirmLabel: 'Save & finish', cancelLabel: 'Keep scanning' }))) return;
     setBusy('done');
     try {
       await api.post(`/api/rounds/${round.id}/complete`);
@@ -271,7 +328,9 @@ function Capture({ round, reload, setRound }) {
     } finally { setBusy(null); }
   };
   const discard = async () => {
-    if (!window.confirm('Delete this draft round and all its photos?')) return;
+    if (!(await confirm({
+      title: 'Discard this scan?', message: 'Delete this draft round and all its photos?', confirmLabel: 'Discard scan', tone: 'danger',
+    }))) return;
     await api.del(`/api/rounds/${round.id}`);
     navigate(`/ponds/${round.pond_id}`);
   };
@@ -279,14 +338,7 @@ function Capture({ round, reload, setRound }) {
 
   return (
     <div className="stack capture">
-      <ol className="steps" aria-label="Progress">
-        {STEPS.map((label, i) => (
-          <li key={label} className={`step ${i < 2 ? 'on' : ''}`} aria-current={i === 1 ? 'step' : undefined}>
-            <b>{i + 1}</b>{label}
-          </li>
-        ))}
-      </ol>
-      <p className="steps-compact">Step 2 of 3 · Photograph and weigh</p>
+      <ScanSteps current={1} />
       <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
 
       {autoMode ? (
@@ -303,6 +355,7 @@ function Capture({ round, reload, setRound }) {
               onDelete={() => removeFish(f)}
               onAnnounce={setAnnouncement}
               highlight={extra.highlight}
+              plain
               onSwitchToBatch={extra.onSwitchToBatch}
               switchingToBatch={extra.switchingToBatch}
             />
@@ -315,7 +368,7 @@ function Capture({ round, reload, setRound }) {
           <Disclosure summary="Photo tips" defaultOpen={round.fish.length === 0}>
             <p className="small">For each fish: photograph <strong>Side A</strong> and <strong>Side B</strong>, filling most of the frame with the
               whole fish. Each photo is screened for visible skin defects (skin erosion, red sores). Weight, length and K come from the scale
-              weight and ruler length you enter under Manual measurements.</p>
+              weight and ruler length you enter under Add weight &amp; length.</p>
           </Disclosure>
 
           {round.fish.length === 0 && <p className="muted">No fish yet. Add the first sampled fish.</p>}
@@ -351,10 +404,10 @@ function Capture({ round, reload, setRound }) {
           <RoundAssessment a={round.assessment} live />
         </Disclosure>
       )}
-      <div className="sticky-actions capture-bar">
+      <div className={`sticky-actions capture-bar ${autoMode && !hasAnyCaptured ? 'is-idle' : ''}`}>
         {(batchMode || autoMode) ? null : <Button className="primary" icon={Plus} busy={busy === 'add'} onClick={addFish}>Add fish</Button>}
-        <Button className={autoMode ? 'primary' : ''} icon={CheckCheck} busy={busy === 'done'} onClick={complete} disabled={!hasAnyCaptured}>
-          <span>Finish<span className="hide-xs"> round</span></span>
+        <Button className={`finish-btn ${autoMode ? 'primary' : ''}`} icon={CheckCheck} busy={busy === 'done'} onClick={complete} disabled={!hasAnyCaptured}>
+          <span>Save &amp; finish</span>
           {round.fish.length > 0 && <span className="count">{autoMode ? round.fish.length : `${okCount}/${round.fish.length}`}</span>}
         </Button>
         <ActionMenu label="More round actions" placement="up"
@@ -579,11 +632,11 @@ export default function Round() {
       <div className="page-head row-between wrap">
         <div>
           <span className="eyebrow">
-            Sampling round · {round.status === 'draft' ? 'Draft' : 'Completed'}
+            Scan · {round.status === 'draft' ? 'In progress' : 'Saved'}
             {round.source === 'demo' && <DemoTag />}
           </span>
           <h1>{round.pond_name}, {fmtDate(round.sampled_at)}</h1>
-          <p>Day {fmtNum(round.days_of_culture, 0)} of culture · {countSummary}
+          <p>{round.days_of_culture != null ? `Day ${fmtNum(round.days_of_culture, 0)} since stocking · ` : ''}{countSummary}
             {round.capture_condition ? ` · ${round.capture_condition}` : ''}{round.created_by ? ` · by ${round.created_by}` : ''}</p>
         </div>
         {!editing && (
