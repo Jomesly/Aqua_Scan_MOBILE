@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Camera, CheckCircle2, CloudSun, Sun, Trees, Waves } from 'lucide-react';
+import { Camera, Check, CloudSun, Sun, Trees } from 'lucide-react';
 import {
-  Button, Disclosure, Empty, Field, LoadError, Loading, Notice, ScanSteps, Segmented,
+  Button, Disclosure, Empty, Field, LoadError, Loading, Notice, Segmented,
 } from '../components/ui';
 import { DemoTag } from '../components/Status';
 import { api, useResource } from '../lib/api';
@@ -85,33 +85,32 @@ export default function NewRound() {
   );
 
   return (
-    <form className="stack narrow scan-setup" onSubmit={submit}>
-      <ScanSteps current={0} />
+    <form className="stack narrow scan-setup has-dock" onSubmit={submit}>
       <div className="page-head">
-        <h1>Which pond are you checking?</h1>
+        <h1>New scan</h1>
+        <p>Which pond are you checking?</p>
       </div>
 
       <div className="pond-pick pond-pick-lg" role="radiogroup" aria-label="Pond">
         {ponds.map((p) => (
           <label key={p.id} className={form.pond_id === p.id ? 'is-picked' : ''}>
             <input type="radio" name="pond" checked={form.pond_id === p.id} onChange={() => setForm({ ...form, pond_id: p.id })} />
-            <span className="pond-pick-icon" aria-hidden="true"><Waves size={20} /></span>
             <span className="pond-pick-text"><strong>{p.name}</strong>{p.source === 'demo' && <DemoTag />}
               <small>{p.stocked_at ? `Stocked ${fmtDate(p.stocked_at)}` : 'Stocking date not set'}</small></span>
-            <CheckCircle2 className="pond-pick-check" size={22} aria-hidden="true" />
+            <Check className="pond-pick-check" size={24} aria-hidden="true" />
           </label>
         ))}
       </div>
 
-      <div className="scan-go">
+      <div className="scan-go thumb-dock">
         {err && <Notice kind="error">{err}</Notice>}
-        <Button type="submit" className="primary scan-start" busy={busy} icon={Camera}>Start scanning</Button>
-        <p className="small muted scan-go-hint">
-          Next, take or choose a photo. The app automatically screens a single fish for lesions or counts multiple tilapia.
+        <Button type="submit" className="primary cta scan-start" busy={busy} icon={Camera}>Start scanning</Button>
+        <p className="group-foot">
+          The app automatically screens a single fish for lesions or counts multiple tilapia.
         </p>
       </div>
 
-      <Disclosure summary="Round details (optional)" meta={detailsMeta} className="round-details">
+      <Disclosure summary="Details (optional)" meta={detailsMeta} className="round-details">
         <div className="form-grid two">
           <Field label="Date" htmlFor="date">
             <input id="date" type="date" className="input" value={form.sampled_at} max={todayIso()}
@@ -137,7 +136,6 @@ export default function NewRound() {
         </Field>
       </Disclosure>
 
-      <Link to="/" className="btn ghost scan-cancel">Cancel</Link>
     </form>
   );
 }

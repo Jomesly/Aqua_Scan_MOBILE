@@ -1,102 +1,97 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Camera, ChevronRight, Fish, History, PencilLine, ScanLine } from 'lucide-react';
+import { Camera, ChevronRight, Fish, PencilLine } from 'lucide-react';
 import { Empty, LoadError, Loading, Notice } from '../components/ui';
 import { DemoTag, ProvisionalTag, StatusPill, plainHealth } from '../components/Status';
-import { MotionLink, Reveal, SPRING_PRESS, StaggerItem, StaggerList, TAP } from '../components/Motion';
-import { useResource } from '../lib/api';
-import { useAuth } from '../lib/auth';
+import { ApiImage } from '../components/ApiMedia';
+import { MotionLink, SPRING_PRESS, TAP } from '../components/Motion';
+import { api, useResource } from '../lib/api';
+import { toggleDetails } from '../lib/slide';
 import { fmtDate, fmtNum } from '../lib/format';
 import { NEEDS_ACTION, normalizeHealth } from '../lib/labels';
+import { isCountOnly, lastHealthCheck, roundPhoto, urgency } from '../lib/pondStatus';
 import { formatBatchAnswer } from '../lib/batchPostProcess';
 
-/** One plain sentence about the pond's last check, with no jargon. */
-function pondSummary(latest) {
-  if (!latest) return 'No checks yet. Scan a fish to start.';
-  if (normalizeHealth(latest.health) === 'Count only') return formatBatchAnswer({ fish_count: latest.n_fish });
-  return `Last health check: ${plainHealth(latest.health).label}`;
+/**
+ * Two things the dashboard answer leaves out, fetched per pond once the list is on screen: a photo of the
+ * latest check, and the last health result when the latest check only counted fish.
+ */
+function usePondExtras(ponds) {
+  const [extras, setExtras] = useState({});
+  const checked = (ponds || []).filter((p) => p.latest).map((p) => ({
+    pond: p.pond.id, round: p.latest.id, countOnly: isCountOnly(p.latest),
+  }));
+  const key = JSON.stringify(checked);
+  useEffect(() => {
+    let live = true;
+    for (const { pond, round, countOnly } of JSON.parse(key)) {
+      Promise.all([
+        api.get(`/api/rounds/${round}`).catch(() => null),
+        countOnly ? api.get(`/api/ponds/${pond}`).catch(() => null) : null,
+      ]).then(([detail, overview]) => {
+        if (!live) return;
+        setExtras((prev) => ({ ...prev, [pond]: { round, photo: roundPhoto(detail), check: lastHealthCheck(overview?.rounds) } }));
+      });
+    }
+    return () => { live = false; };
+  }, [key]);
+  return extras;
 }
 
-function PondCard({ item, heroDraftId }) {
-  const { pond, latest, drafts } = item;
-  const health = normalizeHealth(latest?.health);
-  const tone = health === NEEDS_ACTION ? 'crit' : health === 'Watch' ? 'attn' : '';
+/** The pond's health right now, looking past count-only checks, plus the line under it. */
+function readPond({ pond, latest }, extras) {
+  const extra = extras[pond.id]?.round === latest?.id ? extras[pond.id] : null;
+  if (!latest) return { health: null, line: 'Scan a fish to see how this pond is doing', photo: null };
+  if (!isCountOnly(latest)) return { health: latest.health, line: `Checked ${fmtDate(latest.sampled_at)}`, photo: extra?.photo };
+  const count = formatBatchAnswer({ fish_count: latest.n_fish });
+  const check = extra?.check;
+  const counted = check?.sampled_at === latest.sampled_at ? count : `${count}, ${fmtDate(latest.sampled_at)}`;
+  return {
+    health: check?.health || latest.health,
+    line: check ? `Checked ${fmtDate(check.sampled_at)}. ${counted}` : counted,
+    photo: extra?.photo,
+  };
+}
+
+function PondRow({ pond, status }) {
+  const { Icon, tone } = plainHealth(status.health);
   return (
-    // The stagger moves a wrapper cell, so the card keeps its own CSS hover lift.
-    <StaggerItem className="stagger-cell">
-      <article className={`card pond-card ${tone}`}>
-      <div className="pond-card-head">
-        <div>
-          <h2><Link to={`/ponds/${pond.id}`} className="stretched">{pond.name}</Link></h2>
-          <p className="subtle">{latest ? `Checked ${fmtDate(latest.sampled_at)}` : 'Not checked yet'}</p>
-        </div>
-        {pond.source === 'demo' && <DemoTag />}
-      </div>
-      <div className="pond-card-status">
-        <StatusPill health={latest?.health} />
-        <p className="pond-card-line">{pondSummary(latest)}</p>
-      </div>
-      {drafts.length > 0 && drafts[0] !== heroDraftId && (
-        <Link className="btn sm draft-link" to={`/rounds/${drafts[0]}`}>
-          <PencilLine size={16} aria-hidden="true" /> Resume unfinished scan
-        </Link>
-      )}
-      <ChevronRight className="pond-card-chev" size={20} aria-hidden="true" />
-      </article>
-    </StaggerItem>
+    <li>
+      <Link to={`/ponds/${pond.id}`} className="pond-item">
+        {status.photo
+          ? <ApiImage className="pond-item-photo" src={status.photo} alt="" loading="lazy" />
+          : <span className={`pond-item-photo is-empty is-${tone}`} aria-hidden="true"><Icon size={26} /></span>}
+        <span className="pond-item-text">
+          <strong>{pond.name}</strong>
+          <StatusPill health={status.health} />
+          <small>{status.line}{pond.source === 'demo' && <DemoTag />}</small>
+        </span>
+        <ChevronRight size={20} className="row-chev" aria-hidden="true" />
+      </Link>
+    </li>
   );
 }
 
-/** The one big thing to do on Home: scan. Offers to resume an unfinished scan when there is one. */
-function ScanHero({ draft }) {
-  return (
-    <section className="scan-hero" aria-labelledby="scan-hero-h">
-      <span className="scan-hero-icon" aria-hidden="true"><ScanLine size={26} /></span>
-      <div className="scan-hero-text">
-        <h2 id="scan-hero-h">Scan your fish</h2>
-        <p>Snap 1 fish for a health check, or a group to count tilapia.</p>
-      </div>
-      <div className="scan-hero-actions">
-        <MotionLink className="btn primary hero-cta" to="/sample" whileTap={TAP} transition={SPRING_PRESS}>
-          <Camera size={20} aria-hidden="true" />Start scan
-        </MotionLink>
-        {draft && (
-          <Link className="resume-pill" to={`/rounds/${draft.id}`}>
-            <History size={16} aria-hidden="true" />Continue unfinished scan · {draft.pond}
-          </Link>
-        )}
-      </div>
-    </section>
-  );
-}
-
-/** One line ("2 ponds · 1 needs a look") that opens to the whole-farm figures. */
+/** Whole-farm figures, closed until asked for. */
 function FarmOverview({ data }) {
   const latest = data.ponds.map((p) => p.latest).filter(Boolean);
   const biomass = latest.reduce((sum, l) => sum + (l.biomass_kg || 0), 0);
   const ready = latest.filter((l) => l.readiness === 'Ready').length;
-  const flagged = latest.filter((l) => ['Watch', NEEDS_ACTION].includes(normalizeHealth(l.health))).length;
-  const n = data.ponds.length;
-  const parts = [
-    `${n} ${n === 1 ? 'pond' : 'ponds'}`,
-    flagged ? `${flagged} ${flagged === 1 ? 'needs' : 'need'} a look` : 'all looking fine',
-  ];
   return (
-    <details className={`farm-summary ${flagged ? 'attn' : ''}`}>
-      <summary>
-        <ChevronRight size={18} aria-hidden="true" />
-        <span className="farm-summary-title">Farm overview</span>
-        <span className="farm-summary-line">{parts.join(' · ')}</span>
+    <details className="farm-summary">
+      <summary onClick={toggleDetails}>
+        <span className="farm-summary-title">Farm totals</span>
+        <ChevronRight size={20} className="row-chev" aria-hidden="true" />
       </summary>
-      <dl className="farm-figs">
-        <div><dt>Ponds</dt><dd>{n}</dd><dd className="foot">{latest.length} checked at least once</dd></div>
-        <div><dt>Fish weight in ponds</dt><dd>{fmtNum(biomass, 0)}<small>kg</small></dd><dd className="foot">From the latest weighed checks</dd></div>
-        <div className={ready ? 'good' : ''}><dt>Ready to harvest</dt><dd>{ready}<small>of {n}</small></dd><dd className="foot">Size and health both met</dd></div>
-        <div className={flagged ? 'crit' : ''}><dt>Need a look</dt><dd>{flagged}</dd><dd className="foot">{flagged ? 'Watch or Needs care' : 'All ponds look fine'}</dd></div>
+      <dl className="kv">
+        <div><dt>Estimated fish weight</dt><dd>{biomass > 0 ? `${fmtNum(biomass, 0)} kg` : 'Not weighed yet'}</dd></div>
+        <div><dt>Ready to harvest</dt><dd>{ready} of {data.ponds.length}</dd></div>
+        <div><dt>Ponds checked</dt><dd>{latest.length} of {data.ponds.length}</dd></div>
       </dl>
       {!data.thresholds_confirmed && (
-        <p className="subtle farm-prov">
+        <p className="group-foot">
           <ProvisionalTag>Starting cutoffs</ProvisionalTag> The status cutoffs have not been confirmed yet.{' '}
-          <Link to="/settings?tab=cutoffs" className="inline-link">Review in Settings</Link>
+          <Link to="/settings?tab=cutoffs">Review in Settings</Link>
         </p>
       )}
     </details>
@@ -104,24 +99,28 @@ function FarmOverview({ data }) {
 }
 
 export default function Dashboard() {
-  const { user } = useAuth();
   const { data, error, loading, reload } = useResource('/api/dashboard', { interval: 30000 });
+  const extras = usePondExtras(data?.ponds);
   if (loading && !data) return <Loading />;
   if (error && !data) return <LoadError error={error} onRetry={reload} />;
-  const hour = new Date().getHours();
-  const greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const hasPonds = data.ponds.length > 0;
-  const withDraft = data.ponds.find((p) => p.drafts.length > 0);
-  const draft = withDraft ? { id: withDraft.drafts[0], pond: withDraft.pond.name } : null;
+  const drafts = data.ponds.filter((p) => p.drafts.length > 0).map((p) => ({ id: p.drafts[0], pond: p.pond.name }));
+  const ponds = data.ponds
+    .map((p) => ({ pond: p.pond, status: readPond(p, extras) }))
+    .sort((a, b) => urgency(a.status.health) - urgency(b.status.health));
+  const count = (health) => ponds.filter((p) => normalizeHealth(p.status.health) === health).length;
+  const care = count(NEEDS_ACTION);
+  const watch = count('Watch');
+  const summary = care ? `${care} of ${ponds.length} ${ponds.length === 1 ? 'pond' : 'ponds'} ${care === 1 ? 'needs' : 'need'} care`
+    : watch ? `${watch} of ${ponds.length} ${ponds.length === 1 ? 'pond' : 'ponds'} to watch`
+      : count('Normal') === ponds.length ? 'All ponds look healthy' : `${ponds.length} ${ponds.length === 1 ? 'pond' : 'ponds'}`;
 
   return (
-    <div className="stack">
-      <div className="page-head home-head">
-        <h1>{greet}, {user.full_name.split(' ')[0]}</h1>
-        <p className="home-sub">{hasPonds ? 'Here is how your ponds are doing today.' : 'Welcome to Tilapiers.'}</p>
+    <div className="stack home has-dock">
+      <div className="page-head">
+        <h1>Your farm</h1>
+        <p>{hasPonds ? summary : 'Welcome to Tilapiers.'}</p>
       </div>
-
-      {hasPonds && <ScanHero draft={draft} />}
 
       {!data.screener?.available && (
         <Notice kind="error"><strong>Fish health check is unavailable.</strong> {data.screener?.error} Photos will be saved as “Not screened”.</Notice>
@@ -137,13 +136,31 @@ export default function Dashboard() {
         </Empty>
       ) : (
         <>
-          <section aria-labelledby="ponds-h" className="stack">
-            <h2 className="section-label" id="ponds-h">Your ponds</h2>
-            <StaggerList className="pond-grid">
-              {data.ponds.map((p) => <PondCard key={p.pond.id} item={p} heroDraftId={draft?.id} />)}
-            </StaggerList>
-          </section>
-          <Reveal><FarmOverview data={data} /></Reveal>
+          <ul className="group" aria-label="Your ponds">
+            {ponds.map((p) => <PondRow key={p.pond.id} {...p} />)}
+          </ul>
+
+          <div className="thumb-dock">
+            <MotionLink className="btn primary cta" to="/sample" whileTap={TAP} transition={SPRING_PRESS}>
+              <Camera size={22} aria-hidden="true" />Start scan
+            </MotionLink>
+          </div>
+
+          {drafts.length > 0 && (
+            <ul className="group" aria-label="Unfinished scans">
+              {drafts.map((d) => (
+                <li key={d.id}>
+                  <Link to={`/rounds/${d.id}`} className="row-link">
+                    <PencilLine size={22} aria-hidden="true" />
+                    <span><strong>Continue unfinished scan</strong><small>{d.pond}</small></span>
+                    <ChevronRight size={20} className="row-chev" aria-hidden="true" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <FarmOverview data={data} />
         </>
       )}
     </div>

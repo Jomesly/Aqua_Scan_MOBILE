@@ -39,8 +39,9 @@ test('the round action bar is one row and clears the photo tiles', async ({ app 
   }
 });
 
-test('focused manual measurement inputs clear the action bar and bottom nav', async ({ app }) => {
+test('focused manual measurement inputs clear the action bar, which replaces the tab bar', async ({ app }) => {
   const fish = await openDraft(app);
+  await expect(app.locator('.bottomnav')).toBeHidden();
   await fish.getByText('Add weight & length (optional)', { exact: true }).click();
   for (const name of ['Scale weight (g)', 'Ruler total length (cm)']) {
     const input = fish.getByRole('spinbutton', { name });
@@ -49,7 +50,6 @@ test('focused manual measurement inputs clear the action bar and bottom nav', as
     await expect(input).toBeInViewport({ ratio: 1 });
     const inputBox = await boxOf(input);
     expect.soft(overlaps(inputBox, await boxOf(app.locator('.capture-bar'))), `${name} under action bar`).toBe(false);
-    expect.soft(overlaps(inputBox, await boxOf(app.locator('.bottomnav'))), `${name} under bottom nav`).toBe(false);
   }
 });
 
@@ -57,7 +57,7 @@ for (const dismissal of ['Escape', 'outside click']) {
   test(`round ActionMenu returns focus after ${dismissal}`, async ({ app }) => {
     await openDraft(app);
     const trigger = app.getByRole('button', { name: 'More round actions' });
-    const item = app.getByRole('menuitem', { name: 'Discard draft round' });
+    const item = app.getByRole('menuitem', { name: 'Discard this scan' });
     await trigger.click();
     await expect(item).toBeFocused();
     if (dismissal === 'Escape') {
@@ -122,7 +122,7 @@ test('settings lists its sections and the Help pages back link returns to the li
 
   await openRoute(app, '/settings?tab=content', app.getByRole('heading', { name: 'Edit help pages' }));
   await expect(app.getByRole('textbox', { name: 'Content', exact: true })).toBeVisible();
-  await app.getByRole('main').getByRole('link', { name: 'Settings', exact: true }).click();
+  await app.locator('.topbar').getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(app).toHaveURL(/\/settings$/);
   await expect(index).toBeVisible();
 });
@@ -159,7 +159,7 @@ test('ConfirmSheet handles Escape, backdrop cancel, focus trap, focus return and
   // Danger prompt: focuses Cancel first, traps focus, confirm resolves and deletes round
   const more = app.getByRole('button', { name: 'More round actions' });
   await more.click();
-  await app.getByRole('menuitem', { name: 'Discard draft round' }).click();
+  await app.getByRole('menuitem', { name: 'Discard this scan' }).click();
   await expect(sheet).toBeVisible();
   const dangerCancel = sheet.getByRole('button', { name: 'Cancel' });
   const dangerConfirm = sheet.getByRole('button', { name: 'Discard scan' });
@@ -304,7 +304,7 @@ for (const { viewport, theme } of displayMatrix) {
       const result = fish.locator('.fish-result');
       await expect(result).toBeVisible();
       await expect(result.locator('.badge').filter({ hasText: 'Skin erosion' }).locator('.badge-suffix')).toHaveText(/^\d+%$/);
-      await expect(result.locator('.badge').filter({ hasText: 'Needs action' })).toBeVisible();
+      await expect(result.locator('.badge').filter({ hasText: 'Needs care' })).toBeVisible();
       await expect(result.getByText('1 of 2 photos')).toHaveCount(0);
       await expect(result.locator('.measure')).toHaveCount(0);
       await expect(fish.getByText(/retake needed/i)).toHaveCount(0);
@@ -326,3 +326,33 @@ for (const { viewport, theme } of displayMatrix) {
     });
   });
 }
+
+test('a count-only scan does not hide a pond that needs care', async ({ app }) => {
+  const json = (body) => (route) => route.fulfill({ json: body });
+  const dashboard = await apiJSON(app.request, 'get', '/dashboard');
+  const latest = { id: 990, sampled_at: '2026-12-20', status: 'completed', health: 'Count only', n_fish: 12, readiness: 'Insufficient data' };
+  const [healthy, sick] = dashboard.ponds.slice(0, 2);
+  await app.route('**/api/dashboard', json({ ...dashboard, ponds: [
+    { ...healthy, latest: { ...latest, id: 991, health: 'Normal' }, drafts: [] }, { ...sick, latest, drafts: [] },
+  ] }));
+  await app.route(/\/api\/rounds\/99\d$/, json({ fish: [], batches: [] }));
+  await app.route(`**/api/ponds/${sick.pond.id}`, json({ rounds: [
+    latest, { ...latest, id: 980, sampled_at: '2026-12-10', health: 'Needs action' },
+  ] }));
+  const rows = app.getByRole('list', { name: 'Your ponds' }).getByRole('listitem');
+  await openRoute(app, '/', app.getByRole('link', { name: 'Start scan', exact: true }));
+  await expect(rows.first()).toContainText(sick.pond.name);
+  await expect(rows.first()).toContainText('Needs care');
+  await expect(rows.first()).toContainText('12 tilapia counted');
+});
+
+test('mobile primary scan CTA is reachable above the bottom navigation', async ({ app }) => {
+  const start = app.getByRole('link', { name: 'Start scan', exact: true });
+  await openRoute(app, '/', start);
+  const box = await boxOf(start);
+  const viewport = app.viewportSize();
+  const navBox = await boxOf(app.locator('.bottomnav'));
+  expect(box.height).toBeGreaterThanOrEqual(52);
+  expect(box.y + box.height).toBeGreaterThan(viewport.height * 0.6);
+  expect(box.y + box.height).toBeLessThanOrEqual(navBox.y);
+});

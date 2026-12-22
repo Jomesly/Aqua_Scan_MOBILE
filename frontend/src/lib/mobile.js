@@ -25,6 +25,11 @@ export function initAndroidBackButton(router) {
   Promise.resolve(
     App.addListener('backButton', ({ canGoBack }) => {
       const path = router.state?.location?.pathname || '/';
+      // An open sheet, photo or menu closes first, as Escape does; only then does Back leave the page.
+      if (typeof document !== 'undefined' && document.querySelector('[aria-modal="true"], .action-menu-pop')) {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        return;
+      }
       const historyIdx = typeof window !== 'undefined' ? (window.history.state?.idx ?? 0) : 0;
 
       if (!ROOT_ROUTES.has(path) && (historyIdx > 0 || canGoBack)) {

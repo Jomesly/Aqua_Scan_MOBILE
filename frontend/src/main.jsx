@@ -4,6 +4,7 @@ import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom'
 import '@fontsource-variable/geist-mono';
 import './styles.css';
 import './landing-type.css';
+import './app-ios.css';
 import Shell from './components/Shell';
 import { ToastProvider } from './components/ui';
 import { ConfirmProvider, MotionProvider } from './components/Motion';

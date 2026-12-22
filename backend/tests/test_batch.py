@@ -232,6 +232,70 @@ def test_completed_round_rejects_batch_upload_and_deletion(batch_service, batch_
     assert len(svc.get_round(rid)["fish"]) == 1
 
 
+def test_batch_adjustment_is_atomic_canonical_and_updates_counts(batch_service, batch_round, jpeg):
+    svc = batch_service
+    svc._segmenter = FakeSegmenter([detected_fish(0, 0), detected_fish(50, 0), detected_fish(100, 0)])
+    rid = batch_round["id"]
+    uploaded = svc.upload_batch_photo(rid, jpeg)
+    bid = uploaded["batch"]["id"]
+
+    adjusted = svc.set_batch_adjustment(rid, bid, {"adjusted_count": 7})
+    assert adjusted["batches"][0]["fish_count"] == 3
+    assert adjusted["batches"][0]["adjusted_count"] == 7
+    assert adjusted["batches"][0]["effective_count"] == 7
+    assert adjusted["assessment"]["summary"]["ai_tilapia_count"] == 3
+    assert adjusted["assessment"]["summary"]["tilapia_count"] == 7
+    assert adjusted["assessment"]["summary"]["n_fish"] == 7
+    stored = [json.loads(row["result_json"])["batch"] for row in svc.db.all(
+        "SELECT result_json FROM photos WHERE fish_id IN (SELECT id FROM fish WHERE round_id = ?)", (rid,))]
+    assert all(item["adjusted_count"] == 7 for item in stored)
+
+    reset = svc.set_batch_adjustment(rid, bid, {"adjusted_count": 3})
+    assert reset["batches"][0]["adjusted_count"] is None
+    assert reset["batches"][0]["effective_count"] == 3
+    assert all("adjusted_count" not in json.loads(row["result_json"])["batch"] for row in svc.db.all(
+        "SELECT result_json FROM photos WHERE fish_id IN (SELECT id FROM fish WHERE round_id = ?)", (rid,)))
+
+    for value, message in [(-1, "between 0 and 500"), (501, "between 0 and 500"), (1.5, "integer or null"),
+                           (True, "integer or null"), ("7", "integer or null")]:
+        with pytest.raises(Invalid, match=message):
+            svc.set_batch_adjustment(rid, bid, {"adjusted_count": value})
+    with pytest.raises(Invalid, match="required"):
+        svc.set_batch_adjustment(rid, bid, {})
+
+    svc.complete_round(rid)
+    with pytest.raises(Invalid, match="completed round"):
+        svc.set_batch_adjustment(rid, bid, {"adjusted_count": -1})
+
+
+def test_batch_adjustment_api_returns_matching_400_messages(settings, jpeg, monkeypatch):
+    monkeypatch.setenv("TILAPIERS_OPERATOR_PASSWORD", "test-password")
+    app = create_app(settings, screener=FakeScreener(), segmenter=FakeSegmenter([detected_fish(0, 0)]))
+    with TestClient(app) as client:
+        assert client.post("/api/auth/login", json={"username": "operator", "password": "test-password"}).status_code == 200
+        pond = client.post("/api/ponds", json={"name": "Adjustment API pond"}).json()
+        rid = client.post("/api/rounds", json={"pond_id": pond["id"], "capture_mode": "batch"}).json()["id"]
+        uploaded = client.post(f"/api/rounds/{rid}/batch-photo", files={"file": ("batch.jpg", jpeg, "image/jpeg")}).json()
+        path = f"/api/rounds/{rid}/batches/{uploaded['batch']['id']}"
+        cases = [
+            ({}, "adjusted_count is required."),
+            ({"adjusted_count": -1}, "adjusted_count must be between 0 and 500."),
+            ({"adjusted_count": 501}, "adjusted_count must be between 0 and 500."),
+            ({"adjusted_count": 1.5}, "adjusted_count must be an integer or null."),
+            ({"adjusted_count": True}, "adjusted_count must be an integer or null."),
+            ({"adjusted_count": "1"}, "adjusted_count must be an integer or null."),
+        ]
+        for body, message in cases:
+            response = client.patch(path, json=body)
+            assert (response.status_code, response.json()["detail"]) == (400, message)
+        assert client.patch(path, json={"adjusted_count": 4}).json()["batches"][0]["effective_count"] == 4
+        missing = client.patch(f"/api/rounds/{rid}/batches/missing", json={"adjusted_count": 4})
+        assert (missing.status_code, missing.json()["detail"]) == (404, "Batch photo not found")
+        assert client.post(f"/api/rounds/{rid}/complete").status_code == 200
+        response = client.patch(path, json={"adjusted_count": -1})
+        assert (response.status_code, response.json()["detail"]) == (400, "A completed round cannot be edited.")
+
+
 def test_delete_batch_removes_just_its_fish_and_shared_files(batch_service, batch_round, jpeg):
     svc = batch_service
     svc._segmenter = FakeSegmenter([detected_fish(0, 0), detected_fish(50, 0)])
@@ -380,3 +444,33 @@ def test_backup_restore_rebases_shared_batch_files_and_keeps_batch_fish(batch_se
             path = Path(restored.photo_file(p, kind))
             assert path.is_relative_to(settings.uploads_dir)
             assert path.read_bytes() == Path(svc.photo_file(p, kind)).read_bytes()
+
+def test_deleting_one_batch_fish_keeps_stored_ai_count(batch_service, batch_round, jpeg):
+    svc = batch_service
+    svc._segmenter = FakeSegmenter([detected_fish(0, 0), detected_fish(50, 0), detected_fish(100, 0)])
+    rid = batch_round["id"]
+    uploaded = svc.upload_batch_photo(rid, jpeg)
+    fish_id = uploaded["round"]["fish"][0]["id"]
+
+    svc.delete_fish(fish_id)
+    view = svc.get_round(rid)
+    assert len(view["fish"]) == 2
+    assert view["batches"][0]["fish_count"] == 3
+    assert view["batches"][0]["effective_count"] == 3
+    assert view["assessment"]["summary"]["ai_tilapia_count"] == 3
+    assert view["assessment"]["summary"]["tilapia_count"] == 3
+
+def test_invalid_restored_batch_adjustment_is_ignored(batch_service, batch_round, jpeg):
+    svc = batch_service
+    svc._segmenter = FakeSegmenter([detected_fish(0, 0), detected_fish(50, 0)])
+    rid = batch_round["id"]
+    uploaded = svc.upload_batch_photo(rid, jpeg)
+    rows = svc.db.all("SELECT id, result_json FROM photos WHERE fish_id IN (SELECT id FROM fish WHERE round_id = ?)", (rid,))
+    for row in rows:
+        result = json.loads(row["result_json"])
+        result["batch"]["adjusted_count"] = "garbage"
+        svc.db.run("UPDATE photos SET result_json = ? WHERE id = ?", (json.dumps(result), row["id"]))
+    view = svc.get_round(rid)
+    assert view["batches"][0]["adjusted_count"] is None
+    assert view["batches"][0]["effective_count"] == 2
+    assert view["assessment"]["summary"]["tilapia_count"] == 2

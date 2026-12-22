@@ -27,6 +27,7 @@ async function expectBatchView(app) {
 
 async function expectNumberedFish(section) {
   await expectTouchTarget(section.locator('summary').filter({ hasText: 'Fish list (2)' }), 'fish list disclosure');
+  await section.locator('summary').filter({ hasText: 'Fish list (2)' }).click();
   const fish = section.locator('ol.batch-fish').getByRole('listitem');
   await expect(fish).toHaveCount(2);
   for (const [index, item] of (await fish.all()).entries()) {
@@ -54,7 +55,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await expectTouchTarget(takePhoto, 'batch photo input');
       await capture.locator('#batch-photo-input').setInputFiles(batchPhoto);
       await expect(capture.locator('.batch-answer')).toHaveText('2 tilapia counted', { timeout: 60_000 });
-      await expect(app.getByRole('region', { name: 'Round tilapia count' })).toContainText('Round total: 2 tilapia counted');
+      await expect(app.getByRole('region', { name: 'Round tilapia count' })).toContainText('Scan total: 2 tilapia counted');
       const image = capture.getByRole('img', { name: 'Batch photo 1: 2 tilapia counted' });
       await expect(image).toBeVisible();
       await expect(image).toHaveAttribute('src', /\/annotated$/);
@@ -74,7 +75,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       const completed = app.getByRole('region', { name: 'Batch photos' });
       await expect(completed.locator('.batch-answer').first()).toHaveText('2 tilapia counted');
       await expectNumberedFish(completed);
-      await expectTouchTarget(app.getByRole('link', { name: 'Export this round (CSV)' }), 'export batch round');
+      await expectTouchTarget(app.getByRole('link', { name: 'Export this scan (CSV)' }), 'export batch round');
       await expectBatchView(app);
 
       const roundPath = new URL(app.url()).pathname;
@@ -96,9 +97,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await expect(app.getByText('2 tilapia counted', { exact: true }).first()).toBeVisible();
       const details = app.locator('details.pond-details');
       await expect(details).toHaveJSProperty('open', false);
-      await expect(app.getByText(/^No weighed sampling rounds yet\./)).toBeHidden();
+      await expect(app.getByText(/^No weighed scans yet\./)).toBeHidden();
       await details.locator('summary').click();
-      await expect(app.getByText(/^No weighed sampling rounds yet\./)).toBeVisible();
+      await expect(app.getByText(/^No weighed scans yet\./)).toBeVisible();
       await expectBatchView(app);
     });
   });

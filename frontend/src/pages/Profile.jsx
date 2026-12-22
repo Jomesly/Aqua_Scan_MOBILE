@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, CircleHelp, KeyRound, Save } from 'lucide-react';
-import { Button, Card, Disclosure, Field, Notice, useToast } from '../components/ui';
+import { BookOpen, ChevronRight, CircleHelp, KeyRound, Save } from 'lucide-react';
+import { BackLink, Button, Card, Disclosure, Field, Notice, useToast } from '../components/ui';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 
@@ -38,8 +38,8 @@ export default function Profile() {
 
   return (
     <div className="stack">
-      <div className="page-head">
-        <span className="eyebrow">Profile</span>
+      <BackLink to="/settings">Settings</BackLink>
+      <div className="page-head is-detail">
         <h1>{user.full_name}</h1>
         <p>Signed in as <strong>{user.username}</strong></p>
       </div>
@@ -71,12 +71,13 @@ export default function Profile() {
           </form>
         </Disclosure>
       </div>
-      <Card title="Help & information" className="narrow">
-        <div className="row wrap">
-          <Link to="/faqs" className="btn"><CircleHelp size={18} aria-hidden="true" />FAQs</Link>
-          <Link to="/about" className="btn"><BookOpen size={18} aria-hidden="true" />About Us</Link>
-        </div>
-      </Card>
+      <nav aria-label="Help" className="narrow">
+        <h2 className="group-head">Help</h2>
+        <ul className="group">
+          <li><Link to="/faqs" className="row-link"><CircleHelp size={22} aria-hidden="true" /><span><strong>FAQs</strong></span><ChevronRight size={20} className="row-chev" aria-hidden="true" /></Link></li>
+          <li><Link to="/about" className="row-link"><BookOpen size={22} aria-hidden="true" /><span><strong>About Us</strong></span><ChevronRight size={20} className="row-chev" aria-hidden="true" /></Link></li>
+        </ul>
+      </nav>
     </div>
   );
 }

@@ -529,6 +529,40 @@ test('offline upload saves shared batch media and appends B2, and deletion keeps
   await assertBatchCsv(fetchBlob, round.id, [['batch', 'Tilapia', '0.95', 'Counted'], ['batch', 'Tilapia', '0.9', 'Counted']]);
 });
 
+test('offline batch adjustment mirrors validation, atomic storage, summaries and reset', async (t) => {
+  const processBatchPhoto = async () => ({
+    ok: true, annotated: false, fish_count: 3, reasons: [], quality: null,
+    fish: [
+      { index: 1, box: [0, 0, 24, 24], seg_conf: 0.95 },
+      { index: 2, box: [30, 0, 54, 24], seg_conf: 0.9 },
+      { index: 3, box: [60, 0, 84, 24], seg_conf: 0.88 },
+    ],
+  });
+  const { request, db, round, batchPath } = await batchTestRound(t, { processBatchPhoto });
+  const uploaded = await request('POST', batchPath, batchForm());
+  const path = `/api/rounds/${round.id}/batches/${uploaded.batch.id}`;
+  const adjusted = await request('PATCH', path, { adjusted_count: 0 });
+  assert.deepEqual(adjusted.batches[0], { ...adjusted.batches[0], fish_count: 3, adjusted_count: 0, effective_count: 0 });
+  assert.deepEqual(
+    [adjusted.assessment.summary.ai_tilapia_count, adjusted.assessment.summary.tilapia_count, adjusted.assessment.summary.n_fish],
+    [3, 0, 0],
+  );
+  assert.equal(adjusted.assessment.health.status, 'Count only');
+  const stored = await db.all('SELECT result_json FROM photos WHERE fish_id IN (SELECT id FROM fish WHERE round_id = ?)', [round.id]);
+  assert.equal(stored.length, 3);
+  assert.ok(stored.every(({ result_json }) => JSON.parse(result_json).batch.adjusted_count === 0));
+
+  for (const [value, message] of [[-1, 'adjusted_count must be between 0 and 500.'], [501, 'adjusted_count must be between 0 and 500.'], [1.5, 'adjusted_count must be an integer or null.'], [true, 'adjusted_count must be an integer or null.'], ['2', 'adjusted_count must be an integer or null.']]) {
+    await assert.rejects(request('PATCH', path, { adjusted_count: value }), { status: 400, message });
+  }
+  await assert.rejects(request('PATCH', path, {}), { status: 400, message: 'adjusted_count is required.' });
+  const reset = await request('PATCH', path, { adjusted_count: null });
+  assert.equal(reset.batches[0].adjusted_count, null);
+  assert.equal(reset.batches[0].effective_count, 3);
+  assert.ok((await db.all('SELECT result_json FROM photos WHERE fish_id IN (SELECT id FROM fish WHERE round_id = ?)', [round.id]))
+    .every(({ result_json }) => !Object.hasOwn(JSON.parse(result_json).batch, 'adjusted_count')));
+});
+
 test('offline single-photo upload rejects counted batch fish', async (t) => {
   const processBatchPhoto = async () => ({
     ok: true, annotated: false, fish_count: 1, reasons: [], quality: null,
@@ -1180,4 +1214,44 @@ test('offline legacy single and batch rounds still capture exactly as before', a
   assertCountOnly(counted.round.assessment, 2);
   await assert.rejects(request('POST', `/api/fish/${counted.round.fish[0].id}/switch-to-batch`), { status: 400 });
   assert.equal(state.calls.filter(([kind]) => kind === 'auto').length, 0);
+});
+
+test('offline deleting one batch fish keeps the stored AI count', async (t) => {
+  const processBatchPhoto = async () => ({
+    ok: true, annotated: false, fish_count: 3, reasons: [], quality: null,
+    fish: [
+      { index: 1, box: [0, 0, 24, 24], seg_conf: 0.95 },
+      { index: 2, box: [30, 0, 54, 24], seg_conf: 0.9 },
+      { index: 3, box: [60, 0, 84, 24], seg_conf: 0.88 },
+    ],
+  });
+  const { request, round, batchPath } = await batchTestRound(t, { processBatchPhoto });
+  const uploaded = await request('POST', batchPath, batchForm());
+  const deletedId = uploaded.round.fish[0].id;
+  await request('DELETE', `/api/fish/${deletedId}`);
+  const view = await request('GET', `/api/rounds/${round.id}`);
+  assert.equal(view.fish.length, 2);
+  assert.equal(view.batches[0].fish_count, 3);
+  assert.equal(view.batches[0].effective_count, 3);
+  assert.equal(view.assessment.summary.ai_tilapia_count, 3);
+  assert.equal(view.assessment.summary.tilapia_count, 3);
+});
+
+test('offline invalid restored batch adjustment is ignored', async (t) => {
+  const processBatchPhoto = async () => ({
+    ok: true, annotated: false, fish_count: 2, reasons: [], quality: null,
+    fish: [{ index: 1, box: [0, 0, 24, 24], seg_conf: 0.95 }, { index: 2, box: [30, 0, 54, 24], seg_conf: 0.9 }],
+  });
+  const { request, db, round, batchPath } = await batchTestRound(t, { processBatchPhoto });
+  await request('POST', batchPath, batchForm());
+  const rows = await db.all('SELECT id, result_json FROM photos WHERE fish_id IN (SELECT id FROM fish WHERE round_id = ?)', [round.id]);
+  for (const row of rows) {
+    const result = JSON.parse(row.result_json);
+    result.batch.adjusted_count = 'garbage';
+    await db.run('UPDATE photos SET result_json = ? WHERE id = ?', [JSON.stringify(result), row.id]);
+  }
+  const view = await request('GET', `/api/rounds/${round.id}`);
+  assert.equal(view.batches[0].adjusted_count, null);
+  assert.equal(view.batches[0].effective_count, 2);
+  assert.equal(view.assessment.summary.tilapia_count, 2);
 });

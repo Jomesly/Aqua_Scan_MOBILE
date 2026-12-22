@@ -1,4 +1,4 @@
-# Aqua Scan (Tilapiers) design system: v2.3.1 "Friendly pond"
+# Aqua Scan (Tilapiers) design system: iOS-style app
 
 This file is the source of truth for how the app looks, reads and moves. Code follows this file; if the two
 disagree, fix the code or update this file in the same change.
@@ -11,6 +11,36 @@ Design read: *warm, calm consumer mobile app for outdoor farm work; one clear ac
 figures one tap deeper.*
 Dials: design variance 4 (gentle asymmetry, no experiments), motion intensity 5 (purposeful springs, no loops except
 while the AI is working), visual density 4 (daily app, roomy).
+
+---
+
+## 0. Two skins
+
+- **Signed-in app** (every route except the two below): iOS-style, defined in `frontend/src/app-ios.css` and scoped to
+  `body.app-ios`, which `AppSkin` in `Shell.jsx` sets. Where this section disagrees with sections 1 to 4, this section wins.
+- **Landing and Login**: the older "Friendly pond" look described in sections 1 to 4. Frozen, see section 8.
+
+| Part | Signed-in app rule |
+|---|---|
+| Page | `#f2f2f7` light, black dark. Content sits in white / `#1c1c1e` groups with no border and no shadow |
+| Tint | One: teal `#00756b`, dark `#40d0be`. Used for actions, links and the active tab only |
+| Status | Coloured icon plus word. No pill, no tinted box |
+| Text sizes | Six tokens: large title 34, title 26, title 3 20, body 17, sub 15, foot 14 (px at a 16px base) |
+| Type | Allo with `ROND` 0. SF Pro is licensed for Apple platforms only, so it is not bundled |
+| Radius | Groups 16, fields 14, small items 10, sheets 28, buttons fully round |
+| Rows | Inset 0.5px hairlines, chevron on the right, value in grey |
+| Fields | Filled (`--surface-2`), 50px tall, 1px `--input-border` at rest (3:1, findable in sun), teal border plus a 3px soft ring on focus. Selects carry an up-down chevron. On phones, stacked fields are split by inset hairlines |
+| Switches | `Toggle` in `ui.jsx`: 51 x 31 track, 27px white knob, teal when on. The control is a real checkbox |
+| Segments | One pill slides between options (`layoutId`), in a `--surface-3` track |
+| Main action | On phones below 1024px, `.has-dock` + `.thumb-dock` rest the one main button just above the tab bar. 52 to 54px pill |
+| Bars | Frosted. Back link top left; the page title appears in the bar once the large title scrolls away |
+| Tab bar | Flat, full width, four equal tabs. Hidden on phones while scanning (`body.is-scanning`); the save bar replaces it |
+
+Screen rules:
+- Answer first: the result, then what to do, then figures. Method and thesis figures stay behind a row.
+- No eyebrows, no hero banner, no empty statistics. If a value is missing, leave its row out.
+- Home lists the sickest pond first. A count-only scan never hides an earlier health result.
+- On phones, a long fish list shows only fish that need a look, with "See all N fish".
 
 ---
 
@@ -97,7 +127,8 @@ Rules:
 | Instead of | Say |
 |---|---|
 | Sampling round | Scan, check |
-| Needs action | Needs care (on Home pond cards; the round record keeps the formal label) |
+| Needs action | Needs care (everywhere except Results & accuracy; the stored label is unchanged) |
+| Normal | Healthy (same exception) |
 | Count only | Count only, with "12 tilapia counted" beside it |
 | Capture condition | Lighting |
 | Days of culture | Days since stocking |
@@ -116,14 +147,20 @@ With *reduce motion* on, content appears in its final state immediately and loop
 
 | Token | Value | Used for |
 |---|---|---|
-| `page` | 220ms, ease-out `[0.16, 1, 0.3, 1]`, y 10 → 0, opacity 0 → 1 | route change |
+| `page.fade` | 140ms, opacity only | switching between the four tabs |
+| `page.push` | stiffness 380, damping 34; x 16 → 0, opacity | going deeper: a pond, a scan, a settings page. Going back comes from x -16 |
+| `slide` | 300ms, ease-out `[0.16, 1, 0.3, 1]` | opening and closing rows (see below) |
 | `stagger` | 45ms between children, item y 12 → 0 | pond cards, pond list, results |
 | `spring.press` | stiffness 500, damping 30; `whileTap` scale 0.97 | buttons, cards, nav items |
 | `spring.sheet` | stiffness 380, damping 36; y 100% → 0 | bottom sheet |
-| `spring.pill` | stiffness 420, damping 34, `layoutId` | active nav pill |
-| `count` | 0.9s ease-out | `AnimatedNumber` count-up |
+| `spring.pill` | stiffness 420, damping 32, `layoutId` | segmented controls, active item in the desktop sidebar |
+| `count` | 0.9s ease-out on first show, at most 0.25s after that | `AnimatedNumber` count-up |
 | `scan` | 1.6s, ease-in-out, repeat, mirror | scan beam while the AI runs |
 | `reveal` | 0.5s, y 18 → 0, once, 15% in view | landing sections |
+
+Rows that open (`<details>`, "See all N fish") never animate height. The layout changes once, then everything below
+slides from its old place to its new one with `transform`, and the new content fades in (`lib/slide.js`). The browser
+still owns the open state, so keyboard and screen readers work as usual.
 
 Exit is faster than enter (sheets close in ~180ms). Nothing loops forever except the scan beam and sonar ring,
 which exist only while a photo is being analysed.
@@ -134,27 +171,21 @@ Components live in `frontend/src/components/Motion.jsx`: `PageTransition`, `Stag
 
 ## 7. Components
 
-- **Floating bottom nav** (phones): Home, Scan, Ponds, Settings; an elevated rounded bar above the safe area. The
-  active item sits on a teal-tinted pill that springs between items (`layoutId`). **Scan** is a filled teal circle
-  so scanning is always one thumb tap away.
-- **Top bar**: brand mark, friendly page title, theme toggle, account menu. A small gold "Demo" badge when demo
-  data is loaded (no hover tooltip; the explanation lives in the account menu).
-- **Quick scan hero** (Home): "Scan your fish", one line of help, the one primary button, and a "Continue your
-  open check" pill when a draft exists.
-- **Pond card**: pond name, one big status pill (Healthy / Watch / Needs care / Count only / Not checked yet), last
-  check date and one plain sentence. No biomass, CV or "provisional" on the card.
-- **Capture hero**: viewfinder corners in teal, the big "Take or choose photo" button, two hint chips
-  (1 fish → Health check, 2+ fish → Count tilapia). While the AI works the photo preview shows the
-  `ScanningOverlay` with "Checking your photo…".
-- **Single-fish verdict card**: colour-coded header ("Healthy tilapia", "Skin erosion found", "Red sores found"),
-  an animated confidence bar, one guidance sentence, Side A / Side B photo tiles, collapsible weight & length,
-  and a quiet "Multiple fish? Count as batch" pill.
-- **Batch result**: an `AnimatedNumber` hero ("12 tilapia counted"), the annotated photo (tap to open full size),
-  a collapsible numbered fish list and a quiet "Only 1 fish? Check health" pill.
+- **Tab bar and top bar**: see section 0.
+- **Pond row** (Home): latest photo or status icon, pond name, status, one line with the check date.
+- **Capture**: one "Take or choose photo" button. While the AI works the photo preview shows the `ScanningOverlay` with
+  "Checking your photo…". After a result it shrinks to "Take or choose another photo" below the result.
+- **Single-fish result**: photo, one verdict ("Healthy tilapia", "Skin erosion found", "Red sores found"), how sure, one
+  guidance sentence, then rows for technical details, the other side, and weight and length.
+- **Batch result**: "12 tilapia counted", the annotated photo (tap for `PhotoZoom`), the − / + count, a closed fish list.
+- **Count stepper**: only while the scan is a draft. The big number becomes the person's count ("15 tilapia") and the line
+  under it always tells the truth about the AI: "AI counted 11 · Adjusted +4". Reset is one tap. That line is always present,
+  so the buttons never move under the thumb. A saved scan shows both numbers, without buttons.
+- **PhotoZoom**: the photo grows from where it was tapped, on black in both themes. Tap or the zoom button goes 2.5x closer,
+  then drag to look around. Done at the bottom, a tap beside the photo, Escape or Android Back closes it.
 - **ConfirmSheet**: bottom sheet on phones, centred dialog on desktop; backdrop blur; title, one sentence,
-  a primary (or danger) confirm and a Cancel. Escape and backdrop tap cancel; focus is trapped and returns to the
+  a primary (or danger) confirm and a Cancel, stacked, 52px each. Escape, backdrop tap and, on phones, pulling the sheet down cancel; focus is trapped and returns to the
   trigger. It replaces every `window.confirm()`.
-- **Progress**: "Pick pond → Scan photos → Save" with the current step highlighted.
 
 ## 8. Frozen and preserved
 
@@ -163,4 +194,5 @@ Components live in `frontend/src/components/Motion.jsx`: `PageTransition`, `Stag
   (no new elements, no edited rules). Their type voice is set in `frontend/src/landing-type.css`, which holds only
   font, tracking, leading, eyebrow size and case; it never touches layout, colour or motion.
 - Every route, `?tab=` deep link, CSV export, backup/restore, auto single/batch capture, the 1-tap mode switch,
-  Side B capture and offline SQLite behaviour is unchanged. This release touches `frontend/src/**` UI only.
+  Side B capture and offline SQLite behaviour is unchanged. v2.5.0 also adds the batch count
+  correction (`adjusted_count`) to the API and the offline store, with no database schema change.

@@ -64,7 +64,7 @@ export function GrowthChart({ points, poly, target, height = 260 }) {
   }, [points, target, w, h]);
   const xs = useMemo(() => (model ? points.map((p) => model.sx(p.doc)) : []), [model, points]);
   const { idx, setIdx, onMove, onKey } = useInspect(xs);
-  if (!model) return <div ref={ref} className="empty small">No weighed sampling rounds yet. Batch photo rounds count fish and add no weights.</div>;
+  if (!model) return <div ref={ref} className="empty small">No weighed scans yet. Batch photos count fish and add no weights.</div>;
   const { sx, sy, xLo, xHi, yHi } = model;
   const sel = idx != null ? points[idx] : null;
   const curve = poly?.curve?.map(([d, v], i) => `${i ? 'L' : 'M'}${sx(d).toFixed(1)},${sy(v).toFixed(1)}`).join('');

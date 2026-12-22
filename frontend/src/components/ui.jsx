@@ -1,9 +1,12 @@
 import {
-  Children, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useRef, useState,
-  useSyncExternalStore,
+  Children, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef,
+  useState, useSyncExternalStore,
 } from 'react';
+import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { AlertCircle, CheckCircle2, ChevronRight, Info, Loader2, MoreHorizontal, TriangleAlert } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Info, Loader2, MoreHorizontal, TriangleAlert } from 'lucide-react';
+import { toggleDetails } from '../lib/slide.js';
 
 export function Card({ title, hint, icon: Icon, actions, children, className = '', flush = false, as: As = 'section', id }) {
   return (
@@ -92,6 +95,14 @@ export function LoadError({ error, onRetry }) {
   );
 }
 
+/** "‹ Ponds" in the nav bar's leading slot, where iOS keeps it. */
+export function BackLink({ to, children }) {
+  const [slot, setSlot] = useState(null);
+  useLayoutEffect(() => { setSlot(document.getElementById('nav-leading')); }, []);
+  const link = <Link to={to} state={{ back: true }} className="back-link"><ChevronLeft size={24} aria-hidden="true" /><span>{children}</span></Link>;
+  return slot ? createPortal(link, slot) : null;
+}
+
 const PRESS = { scale: 0.97 };
 const PRESS_SPRING = { type: 'spring', stiffness: 500, damping: 30 };
 
@@ -133,7 +144,10 @@ export function Field({ label, htmlFor, help, error, children }) {
   );
 }
 
+const PILL_SPRING = { type: 'spring', stiffness: 420, damping: 32 };
+
 export function Segmented({ name, value, onChange, options, label }) {
+  const pill = useId();
   return (
     <div role="radiogroup" aria-label={label} className="segmented">
       {options.map((opt) => {
@@ -141,12 +155,31 @@ export function Segmented({ name, value, onChange, options, label }) {
         return (
           <label key={o.value}>
             <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} />
+            {value === o.value && (
+              <motion.i className="segmented-pill" layoutId={pill} transition={PILL_SPRING} style={{ borderRadius: 11 }} aria-hidden="true" />
+            )}
             {o.icon ? <o.icon size={16} aria-hidden="true" /> : null}
             <span>{o.label}</span>
           </label>
         );
       })}
     </div>
+  );
+}
+
+/** A row with an iOS switch. Underneath it is a plain checkbox, so keyboards and screen readers work as usual. */
+export function Toggle({ checked, onChange, children }) {
+  return (
+    <label className="toggle">
+      <span className="toggle-text">{children}</span>
+      <span className="switch">
+        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+        <i className="switch-track" aria-hidden="true">
+          <motion.i className="switch-on" initial={false} animate={{ opacity: checked ? 1 : 0 }} transition={{ duration: 0.16 }} />
+          <motion.i className="switch-knob" initial={false} animate={{ x: checked ? 20 : 0 }} transition={PRESS_SPRING} />
+        </i>
+      </span>
+    </label>
   );
 }
 
@@ -183,30 +216,13 @@ export function Disclosure({ summary, meta, children, defaultOpen = false, class
   const [initialOpen] = useState(defaultOpen);
   return (
     <details id={id} className={`disclosure ${card ? 'card' : ''} ${className}`} open={initialOpen || undefined}>
-      <summary>
+      <summary onClick={toggleDetails}>
         <ChevronRight size={18} aria-hidden="true" />
         <span className="disclosure-title">{summary}</span>
         {meta ? <span className="disclosure-meta">{meta}</span> : null}
       </summary>
       <div className="disclosure-body">{children}</div>
     </details>
-  );
-}
-
-const SCAN_STEPS = ['Pick pond', 'Scan photos', 'Save'];
-
-/** The scan flow in three plain steps: Pick pond → Scan photos → Save. `current` is 0, 1 or 2. */
-export function ScanSteps({ current }) {
-  return (
-    <ol className="scan-steps" aria-label="Progress">
-      {SCAN_STEPS.map((label, i) => (
-        <li key={label} className={i < current ? 'done' : i === current ? 'now' : ''} aria-current={i === current ? 'step' : undefined}>
-          <b aria-hidden="true">{i < current ? <CheckCircle2 size={16} /> : i + 1}</b>
-          <span>{label}</span>
-          <span className="sr-only">{i < current ? ' (done)' : ''}</span>
-        </li>
-      ))}
-    </ol>
   );
 }
 

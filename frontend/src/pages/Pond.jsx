@@ -1,42 +1,43 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Archive, ArchiveRestore, Camera, ChevronLeft, ChevronRight, ListChecks, Pencil, X } from 'lucide-react';
-import { ActionMenu, Card, Disclosure, Empty, LoadError, Loading, Notice, ResponsiveList, Stat, useToast } from '../components/ui';
-import { DemoTag, HealthBadge, ReadinessBadge, StatusPill } from '../components/Status';
+import { Archive, ArchiveRestore, Camera, ChevronRight, ListChecks, Pencil, X } from 'lucide-react';
+import { ActionMenu, BackLink, Card, Disclosure, Empty, LoadError, Loading, Notice, ResponsiveList, Stat, useToast } from '../components/ui';
+import { DemoTag, HealthBadge, ReadinessBadge, StatusPill, plainHealth } from '../components/Status';
 import { CountAnswer } from '../components/BatchCapture';
-import { Reveal } from '../components/Motion';
+import { MotionLink, SPRING_PRESS, TAP } from '../components/Motion';
 import { GrowthChart } from '../components/charts';
 import { CriteriaList } from '../components/Assessment';
 import { cleanPondPayload, PondForm } from './Ponds';
 import { api, useResource } from '../lib/api';
 import { fmtDate, fmtNum, fmtPct } from '../lib/format';
 import { normalizeHealth } from '../lib/labels';
+import { lastHealthCheck } from '../lib/pondStatus';
 import { BATCH_SCREENING_NOTE, formatBatchAnswer } from '../lib/batchPostProcess';
 
-/** Latest check first: one big status, the latest tilapia count, and harvest readiness. */
-function CurrentStatus({ latest, a }) {
+/**
+ * How the pond is doing: one health answer, then harvest and weight. A count-only photo says nothing about
+ * health, so the last real health check is shown with its date instead of being hidden by the count.
+ */
+function CurrentStatus({ latest, a, rounds }) {
   const countOnly = a.health.status === 'Count only' || a.capture_mode === 'batch';
   const tilapia = a.summary?.tilapia_count ?? (countOnly ? a.summary?.n_fish : 0);
   const needCare = a.health.refer_count || 0;
+  const earlier = countOnly ? lastHealthCheck(rounds) : null;
+  const weight = a.summary?.avg_weight_g ?? earlier?.avg_weight_g;
   return (
     <section className="card pond-status" aria-labelledby="pond-status-h">
-      <div className="pond-status-head">
-        <h2 id="pond-status-h">Current pond status</h2>
-        <span className="subtle">Checked {fmtDate(latest.sampled_at)}</span>
-      </div>
-      <StatusPill health={a.health.status} />
-      {tilapia > 0 && <CountAnswer count={tilapia} className="batch-answer lg" />}
-      {countOnly ? (
-        <p className="small muted">{BATCH_SCREENING_NOTE}</p>
-      ) : (
-        <p className="pond-status-line">
-          {a.health.n} fish checked for health · {needCare ? `${needCare} need care` : 'none need care'}
-        </p>
-      )}
-      <div className="pond-status-harvest">
-        <span className="k">Harvest</span>
-        <ReadinessBadge value={a.readiness.status} />
-      </div>
+      <h2 id="pond-status-h" className="sr-only">Current pond status</h2>
+      <StatusPill health={earlier?.health || a.health.status} />
+      <p className="pond-status-line">
+        {countOnly
+          ? (earlier ? `From the health check on ${fmtDate(earlier.sampled_at)}` : BATCH_SCREENING_NOTE)
+          : `${needCare ? `${needCare} of ${a.health.n} fish ${needCare === 1 ? 'needs' : 'need'} care` : `${a.health.n} fish checked, none need care`}, ${fmtDate(latest.sampled_at)}`}
+      </p>
+      <dl className="kv">
+        {(countOnly || tilapia > 0) && <div><dt>Latest count</dt><dd><CountAnswer count={tilapia} className="count-answer" /></dd></div>}
+        <div><dt>Harvest</dt><dd><ReadinessBadge value={earlier?.readiness || a.readiness.status} /></dd></div>
+        {weight != null && <div><dt>Average weight</dt><dd>{fmtNum(weight, 0)} g</dd></div>}
+      </dl>
     </section>
   );
 }
@@ -85,28 +86,20 @@ export default function Pond() {
   };
 
   return (
-    <div className="stack">
-      <Link to="/ponds" className="back-link"><ChevronLeft size={18} aria-hidden="true" />Ponds</Link>
-      <div className="page-head row-between wrap">
+    <div className="stack has-dock">
+      <BackLink to="/ponds">Ponds</BackLink>
+      <div className="page-head is-detail has-menu">
         <div>
-          <span className="eyebrow">
-            Pond {pond.source === 'demo' && <DemoTag />}
-            {pond.archived && <span className="tag">Archived</span>}
-          </span>
           <h1>{pond.name}</h1>
           <p>{[pond.setup, pond.location, pond.stocked_at && `stocked ${fmtDate(pond.stocked_at)}`,
-            pond.stocked_count && `${pond.stocked_count.toLocaleString()} fish`].filter(Boolean).join(' · ')}</p>
+            pond.stocked_count && `${pond.stocked_count.toLocaleString()} fish`].filter(Boolean).join(', ')}
+            {pond.source === 'demo' && <DemoTag />}{pond.archived && <span className="tag">Archived</span>}</p>
         </div>
-        <div className="page-actions">
-          {!pond.archived && !editing && (
-            <Link className="btn primary" to={`/sample?pond=${pond.id}`}><Camera size={18} aria-hidden="true" />Start scan for this pond</Link>
-          )}
-          <ActionMenu label={`More for ${pond.name}`} items={[
-            { label: editing ? 'Close editor' : 'Edit pond', icon: editing ? X : Pencil, onClick: () => setEditing((v) => !v) },
-            { label: pond.archived ? 'Restore pond' : 'Archive pond', icon: pond.archived ? ArchiveRestore : Archive,
-              disabled: busy === 'archive', onClick: toggleArchive },
-          ]} />
-        </div>
+        <ActionMenu label={`More for ${pond.name}`} items={[
+          { label: editing ? 'Close editor' : 'Edit pond', icon: editing ? X : Pencil, onClick: () => setEditing((v) => !v) },
+          { label: pond.archived ? 'Restore pond' : 'Archive pond', icon: pond.archived ? ArchiveRestore : Archive,
+            disabled: busy === 'archive', onClick: toggleArchive },
+        ]} />
       </div>
 
       {actError && <Notice kind="error">{actError}</Notice>}
@@ -117,12 +110,21 @@ export default function Pond() {
         </Card>
       )}
 
-      {a ? <CurrentStatus latest={latest} a={a} /> : (
+      {a ? <CurrentStatus latest={latest} a={a} rounds={rounds} /> : (
         <Empty icon={ListChecks} title="No checks yet">The pond status appears after your first scan is saved.</Empty>
       )}
 
-      <Reveal as="section" className="card flush past-checks" aria-labelledby="past-checks-h">
-        <div className="card-head card-pad" style={{ marginBottom: 0 }}><div><h2 id="past-checks-h">Past checks</h2></div></div>
+      {!pond.archived && !editing && (
+        <div className="thumb-dock">
+          <MotionLink className="btn primary cta" to={`/sample?pond=${pond.id}`} whileTap={TAP} transition={SPRING_PRESS}>
+            <Camera size={22} aria-hidden="true" />Start scan for this pond
+          </MotionLink>
+        </div>
+      )}
+
+      <section aria-labelledby="past-checks-h">
+        <h2 id="past-checks-h" className="group-head">Past checks</h2>
+        <div className="card flush past-checks">
         <ResponsiveList
           label="Past checks"
           items={rounds}
@@ -146,7 +148,7 @@ export default function Pond() {
                       <td><HealthBadge value={r.health} /></td>
                       <td><ReadinessBadge value={r.readiness} /></td>
                       <td className="small">{r.tech_health || r.tech_readiness
-                        ? `${normalizeHealth(r.tech_health) || '—'} / ${r.tech_readiness || '—'}` : <span className="subtle">not yet</span>}</td>
+                        ? `${r.tech_health ? plainHealth(r.tech_health).label : '—'} / ${r.tech_readiness || '—'}` : <span className="subtle">not yet</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -154,21 +156,20 @@ export default function Pond() {
             </div>
           )}
           renderCard={(r) => (
-            <Link to={`/rounds/${r.id}`} className="round-row timeline-item">
-              <span className="timeline-dot" aria-hidden="true" />
-              <span className="round-row-top">
+            <Link to={`/rounds/${r.id}`} className="row-link round-row">
+              <span>
                 <strong>{fmtDate(r.sampled_at)}</strong>
-                <span className="subtle">{normalizeHealth(r.health) === 'Count only'
+                <small>{normalizeHealth(r.health) === 'Count only'
                   ? formatBatchAnswer({ fish_count: r.n_fish })
-                  : `${r.n_fish} fish${r.avg_weight_g != null ? ` · ${fmtNum(r.avg_weight_g, 0)} g average` : ''}`}</span>
-                {r.status === 'draft' && <span className="tag">In progress</span>}
+                  : `${r.n_fish} fish${r.avg_weight_g != null ? `, ${fmtNum(r.avg_weight_g, 0)} g average` : ''}`}</small>
               </span>
-              <span className="round-row-badges"><HealthBadge value={r.health} /></span>
-              <ChevronRight size={18} aria-hidden="true" className="round-row-chev" />
+              {r.status === 'draft' ? <span className="tag">In progress</span> : <HealthBadge value={r.health} />}
+              <ChevronRight size={20} aria-hidden="true" className="row-chev" />
             </Link>
           )}
         />
-      </Reveal>
+        </div>
+      </section>
 
       <Disclosure summary="Growth & detailed numbers" className="pond-details"
         meta={a ? `${a.readiness.met ?? 0} of 5 harvest checks met` : null}>

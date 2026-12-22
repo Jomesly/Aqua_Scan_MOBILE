@@ -22,6 +22,7 @@ import {
   BATCH_CLASS,
   STATUS_COUNTED,
   batchReasons,
+  effectiveBatchCount,
 } from '../lib/batchPostProcess.js';
 import { agreement, errorStats, referRecall } from './rules/evaluation.js';
 import {
@@ -543,6 +544,12 @@ export function createLocalApi({
       singleFish = fishRows.filter((f) => !bIds.has(f.id));
     }
     const pureCountOnly = mode === 'batch' || (mode === 'auto' && singleFish.length === 0 && batchFish.length > 0);
+    const batchViews = await batchesOf(roundId);
+    const aiBatchCount = batchViews.length > 0
+      ? batchViews.reduce((sum, batch) => sum + batch.fish_count, 0)
+      : batchFish.length;
+    let effectiveBatchCountTotal = batchViews.reduce((sum, batch) => sum + batch.effective_count, 0);
+    if (mode === 'batch' && batchViews.length === 0) effectiveBatchCountTotal = aiBatchCount;
 
     const h = pondStatus(singleFish.map((f) => f.status), t);
     const measurePool = mode === 'batch' ? fishRows : singleFish;
@@ -576,10 +583,11 @@ export function createLocalApi({
       readiness: ready,
       growth,
       summary: {
-        n_fish: fishRows.length,
+        n_fish: singleFish.length + effectiveBatchCountTotal,
         n_screened: singleFish.filter((f) => Boolean(f.cls)).length,
         single_fish_count: singleFish.length,
-        tilapia_count: batchFish.length,
+        tilapia_count: effectiveBatchCountTotal,
+        ai_tilapia_count: aiBatchCount,
         n_measured: weights.length,
         avg_weight_g: size.mean_weight_g,
         biomass_kg: biomass,
@@ -611,7 +619,8 @@ export function createLocalApi({
     if (r.capture_mode === 'batch') return countOnlyAssessment(a, 'batch');
     if (r.capture_mode === 'auto') {
       const s = a.summary || {};
-      if (a.health?.status === COUNT_ONLY || ((s.single_fish_count ?? 0) === 0 && (s.tilapia_count ?? 0) > 0)) {
+      if (a.health?.status === COUNT_ONLY || ((s.single_fish_count ?? 0) === 0
+        && ((s.tilapia_count ?? 0) > 0 || (s.ai_tilapia_count ?? 0) > 0))) {
         return countOnlyAssessment(a, 'auto');
       }
     }
@@ -635,6 +644,9 @@ export function createLocalApi({
       biomass_kg: a.summary.biomass_kg,
       n_fish: a.summary.n_fish,
       refer: a.summary.status_counts?.[REFER] ?? 0,
+      ai_tilapia_count: a.summary.ai_tilapia_count ?? a.summary.tilapia_count ?? 0,
+      adjusted_tilapia_count: a.summary.tilapia_count ?? 0,
+      effective_tilapia_count: a.summary.tilapia_count ?? 0,
       // Count-only rounds carry no health verdict, not even a stored technician one (v1.1.0 rows).
       tech_health: isCountOnly ? null : (r.tech_health ?? null),
       tech_readiness: r.tech_readiness ?? null,
@@ -922,12 +934,25 @@ export function createLocalApi({
           n: batch.n,
           raw_url: `/api/photos/${p.id}/raw`,
           annotated_url: p.annotated_path ? `/api/photos/${p.id}/annotated` : null,
-          fish_count: 0,
+          fish_count: null,
+          _row_count: 0,
+          adjusted_count: null,
+          effective_count: 0,
           reasons: batchReasons(parseJsonSafe(p.result_json, {})?.reasons),
         };
         groups.set(batch.id, g);
       }
-      g.fish_count += 1;
+      g._row_count += 1;
+      if (Number.isInteger(batch.fish_count) && batch.fish_count >= 0) g.fish_count = batch.fish_count;
+      const adjusted = Number.isInteger(batch.adjusted_count)
+        && batch.adjusted_count >= 0 && batch.adjusted_count <= 500 ? batch.adjusted_count : null;
+      if (adjusted !== null && g.adjusted_count === null) g.adjusted_count = adjusted;
+    }
+    for (const g of groups.values()) {
+      if (g.fish_count === null) g.fish_count = g._row_count;
+      delete g._row_count;
+      if (g.adjusted_count === g.fish_count) g.adjusted_count = null;
+      g.effective_count = effectiveBatchCount(g);
     }
     return [...groups.values()].sort((a, b) => a.n - b.n);
   }
@@ -1039,6 +1064,8 @@ export function createLocalApi({
       id: batch.id,
       n: batch.n,
       fish_count: result.fish_count,
+      adjusted_count: view?.adjusted_count ?? null,
+      effective_count: view?.effective_count ?? result.fish_count,
       fish: result.fish,
       reasons: result.reasons,
       quality: result.quality,
@@ -1317,6 +1344,36 @@ export function createLocalApi({
       await db.run('DELETE FROM fish WHERE id = ?', [p.fish_id]);
     }
     await removePhotoFiles(roundId, rows[0].p.path, rows[0].p.annotated_path);
+    return getRound(roundId);
+  }
+
+  async function setBatchAdjustment(roundId, batchId, body) {
+    const r = await roundRow(roundId);
+    if (r.status !== 'draft') throw new LocalApiError('A completed round cannot be edited.', 400);
+    const rows = (await batchPhotoRows(roundId)).filter(({ batch }) => batch.id === String(batchId));
+    if (!rows.length) throw new LocalApiError('Batch photo not found', 404);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || !Object.hasOwn(body, 'adjusted_count')) {
+      throw new LocalApiError('adjusted_count is required.', 400);
+    }
+    const value = body.adjusted_count;
+    if (value !== null && (typeof value !== 'number' || !Number.isInteger(value) || typeof value === 'boolean')) {
+      throw new LocalApiError('adjusted_count must be an integer or null.', 400);
+    }
+    if (value !== null && (value < 0 || value > 500)) {
+      throw new LocalApiError('adjusted_count must be between 0 and 500.', 400);
+    }
+    const rawCount = Number.isInteger(rows[0].batch.fish_count) && rows[0].batch.fish_count >= 0
+      ? rows[0].batch.fish_count : rows.length;
+    const stored = value === null || value === rawCount ? null : value;
+    const statements = rows.map(({ p }) => {
+      const result = parseJsonSafe(p.result_json, {});
+      const batch = result.batch && typeof result.batch === 'object' ? { ...result.batch } : null;
+      if (!batch) return null;
+      if (stored === null) delete batch.adjusted_count;
+      else batch.adjusted_count = stored;
+      return { sql: 'UPDATE photos SET result_json = ? WHERE id = ?', params: [JSON.stringify({ ...result, batch }), p.id] };
+    }).filter(Boolean);
+    await db.transaction(statements);
     return getRound(roundId);
   }
 
@@ -1807,6 +1864,10 @@ export function createLocalApi({
       return switchBatchToSingle(parseIntId(match[1]), match[2]);
     }
     match = pathname.match(/^\/api\/rounds\/(\d+)\/batches\/(\d+)$/);
+    if (match && m === 'PATCH') {
+      await requireAuth();
+      return setBatchAdjustment(parseIntId(match[1]), match[2], body);
+    }
     if (match && m === 'DELETE') {
       await requireAuth();
       return deleteBatch(parseIntId(match[1]), match[2]);

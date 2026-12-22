@@ -79,15 +79,13 @@ export default function Ponds() {
 
   return (
     <div className="stack">
-      <div className="page-head row-between wrap">
+      <div className="page-head has-menu">
         <div>
-          <span className="eyebrow">Ponds</span>
           <h1>Your ponds</h1>
-          <p>Add ponds, update stocking details, or archive ponds you are no longer monitoring.</p>
         </div>
         {!editing && data.length > 0 && (
           <div className="page-actions">
-            <Button className="primary" icon={Plus} onClick={() => setEditing(EMPTY_POND)}>Add pond</Button>
+            <Button className="tinted" icon={Plus} onClick={() => setEditing(EMPTY_POND)}>Add pond</Button>
           </div>
         )}
       </div>
@@ -147,7 +145,7 @@ export default function Ponds() {
                   <Link to={`/ponds/${p.id}`} className="pond-row-link">{p.name}</Link>
                   <span className="subtle">
                     {[p.setup, p.stocked_at && `stocked ${fmtDate(p.stocked_at)}`,
-                      p.stocked_count != null && `${p.stocked_count.toLocaleString()} fish`].filter(Boolean).join(' · ') || 'No stocking details'}
+                      p.stocked_count != null && `${p.stocked_count.toLocaleString()} fish`].filter(Boolean).join(', ') || 'No stocking details'}
                   </span>
                   {(p.source === 'demo' || p.archived) && (
                     <span className="row gap-s">{p.source === 'demo' && <DemoTag />}{p.archived && <span className="tag">Archived</span>}</span>

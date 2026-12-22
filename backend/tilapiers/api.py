@@ -272,6 +272,15 @@ def delete_batch(round_id: int, batch_id: str, request: Request, _=Depends(curre
     return call(svc(request).delete_batch, round_id, batch_id)
 
 
+@router.patch("/rounds/{round_id}/batches/{batch_id}")
+async def adjust_batch(round_id: int, batch_id: str, request: Request, _=Depends(current_user)):
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    return call(svc(request).set_batch_adjustment, round_id, batch_id, body)
+
+
 @router.get("/photos/{photo_id}/{kind}")
 def photo(photo_id: int, kind: str, request: Request, _=Depends(current_user)):
     if kind not in ("raw", "annotated"):

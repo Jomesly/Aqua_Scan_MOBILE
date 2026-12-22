@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from 'react';
-import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigationType } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   BookOpen, Camera, CircleHelp, ClipboardCheck, Home, LogOut, Moon, Settings, Sun, UserRound, Waves,
@@ -7,7 +7,7 @@ import {
 import { useAuth } from '../lib/auth';
 import { ActionMenu, Loading } from './ui';
 import { UpdateProvider } from './UpdatePrompt';
-import { PageTransition, SPRING_PILL } from './Motion';
+import { PageTransition, SPRING_PILL, SPRING_PRESS } from './Motion';
 
 /** Brand mark: a Nile tilapia (spiny back fin, barred tail) inside a gold ring that fills toward harvest size. */
 export function FishMark({ size = 34 }) {
@@ -57,7 +57,7 @@ export function ThemeToggle() {
 
 const NAV = [
   { to: '/', label: 'Home', icon: Home, end: true },
-  { to: '/sample', label: 'Scan', icon: Camera, scan: true },
+  { to: '/sample', label: 'Scan', icon: Camera },
   { to: '/ponds', label: 'Ponds', icon: Waves },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
@@ -102,26 +102,41 @@ const isActiveFor = (to, path, isActive) => isActive || (to === '/settings' && p
 
 const pageTitle = (path) => (path === '/' ? 'Home' : (PAGE_TITLES.find(([p]) => path.startsWith(p)) || ['', ''])[1]);
 
-/** The four main destinations; the active one carries a spring pill that glides between items. */
+const isTabRoot = ({ pathname, search }) => NAV.some(({ to }) => to === pathname) && !new URLSearchParams(search).has('tab');
+
+/** Tabs cross-fade. A page inside a tab slides in from the right, and going back slides from the left. */
+function transitionKind(location, navigationType) {
+  if (location.state?.back || (navigationType === 'POP' && location.key !== 'default')) return 'pop';
+  return isTabRoot(location) ? 'fade' : 'push';
+}
+
+/** A small spring when a tab becomes the current one. */
+function TabIcon({ Icon, active }) {
+  return (
+    <motion.span key={String(active)} className="tab-icon" initial={active ? { scale: 0.78 } : false} animate={{ scale: 1 }}
+      transition={{ ...SPRING_PRESS, damping: 14 }}>
+      <Icon size={26} aria-hidden="true" />
+    </motion.span>
+  );
+}
+
+/** The four main destinations: a plain tab bar on phones, a sidebar with a gliding pill on desktop. */
 function NavItems({ variant, path }) {
   const bottom = variant === 'bottom';
-  return NAV.map(({ to, label, icon: Icon, end, scan }) => (
+  return NAV.map(({ to, label, icon: Icon, end }) => (
     <NavLink
       key={to}
       to={to}
       end={end}
       aria-label={bottom ? label : undefined}
-      className={({ isActive }) => [isActiveFor(to, path, isActive) ? 'active' : '', scan ? 'nav-scan' : ''].filter(Boolean).join(' ')}
+      className={({ isActive }) => (isActiveFor(to, path, isActive) ? 'active' : '')}
     >
       {({ isActive }) => (
         <>
-          {isActiveFor(to, path, isActive) && !(bottom && scan) && (
-            <motion.span className="nav-pill" layoutId={bottom ? 'bottomnav-pill' : 'sidenav-pill'}
-              transition={SPRING_PILL} aria-hidden="true" />
+          {!bottom && isActiveFor(to, path, isActive) && (
+            <motion.span className="nav-pill" layoutId="sidenav-pill" transition={SPRING_PILL} aria-hidden="true" />
           )}
-          {bottom && scan
-            ? <span className="nav-scan-bubble" aria-hidden="true"><Icon size={24} /></span>
-            : <Icon size={bottom ? 22 : 19} aria-hidden="true" />}
+          {bottom ? <TabIcon Icon={Icon} active={isActiveFor(to, path, isActive)} /> : <Icon size={19} aria-hidden="true" />}
           <span className="nav-label" aria-hidden={bottom ? 'true' : undefined}>{label}</span>
         </>
       )}
@@ -129,19 +144,62 @@ function NavItems({ variant, path }) {
   ));
 }
 
+/**
+ * The page's own large title, repeated small in the nav bar once it has scrolled underneath (as iOS does).
+ * Hidden from screen readers: the <h1> already says it.
+ */
+function NavTitle({ path }) {
+  const [title, setTitle] = useState({ text: '', shown: false });
+  useEffect(() => {
+    const main = document.getElementById('main');
+    if (!main) return undefined;
+    let seen;
+    let io;
+    const watch = () => {
+      const h1 = main.querySelector('h1');
+      if (h1 === seen) return;
+      seen = h1;
+      io?.disconnect();
+      setTitle({ text: h1?.textContent || '', shown: false });
+      if (!h1) return;
+      io = new IntersectionObserver(([entry]) => setTitle({
+        text: h1.textContent, shown: !entry.isIntersecting && entry.boundingClientRect.top < window.innerHeight / 2,
+      }), { rootMargin: '-60px 0px 0px 0px' });
+      io.observe(h1);
+    };
+    const changes = new MutationObserver(watch);
+    changes.observe(main, { childList: true, subtree: true });
+    watch();
+    return () => { changes.disconnect(); io?.disconnect(); };
+  }, [path]);
+  return <span className={`topbar-title ${title.shown ? 'is-shown' : ''}`} aria-hidden="true">{title.text || pageTitle(path)}</span>;
+}
+
+/** The signed-in app wears src/app-ios.css. On <body>, so sheets and toasts (portals) get it too. */
+function AppSkin() {
+  useLayoutEffect(() => {
+    document.body.classList.add('app-ios');
+    return () => document.body.classList.remove('app-ios');
+  }, []);
+  return null;
+}
+
 export default function Shell() {
   const { user, system, loading, logout } = useAuth();
   const location = useLocation();
-  if (loading) return <div className="content"><Loading /></div>;
+  const navigationType = useNavigationType();
+  if (loading) return <div className="content"><AppSkin /><Loading /></div>;
   if (!user) {
     if (location.pathname === '/') return <Navigate to="/welcome" replace />;
     return <Navigate to={`/login?next=${encodeURIComponent(location.pathname)}`} replace />;
   }
   const path = location.pathname;
   const demo = Boolean(system?.demo);
+  const tab = new URLSearchParams(location.search).get('tab') || '';
 
   return (
     <>
+      <AppSkin />
       <a href="#main" className="skip-link">Skip to content</a>
       <div className="shell">
         <aside className="sidebar" aria-label="Main navigation">
@@ -169,18 +227,19 @@ export default function Shell() {
 
         <div className="main">
           <header className="topbar">
-            <Link to="/" className="brand brand-mobile" aria-label="Tilapiers home">
-              <span className="brand-mark"><FishMark /></span>
-            </Link>
-            <span className="topbar-title">{pageTitle(path)}</span>
-            {demo && <span className="demo-badge">Demo<span className="sr-only"> data is loaded</span></span>}
-            <span className="topbar-spacer" />
-            <ThemeToggle />
-            <AccountMenu user={user} demo={demo} logout={logout} />
+            {/* BackLink (ui.jsx) renders here. */}
+            <div className="topbar-leading" id="nav-leading">
+              {demo && <span className="demo-badge">Demo<span className="sr-only"> data is loaded</span></span>}
+            </div>
+            <NavTitle path={path} />
+            <div className="topbar-trailing">
+              <ThemeToggle />
+              <AccountMenu user={user} demo={demo} logout={logout} />
+            </div>
           </header>
           <main id="main" className="content" tabIndex={-1}>
             <UpdateProvider>
-              <PageTransition routeKey={path}>
+              <PageTransition routeKey={`${path}?${tab}`} kind={transitionKind(location, navigationType)}>
                 <Outlet />
               </PageTransition>
             </UpdateProvider>

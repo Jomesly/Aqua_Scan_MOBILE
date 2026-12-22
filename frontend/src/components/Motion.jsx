@@ -13,7 +13,8 @@ import { useIsNarrow } from './ui';
 export const EASE_OUT = [0.16, 1, 0.3, 1];
 export const SPRING_PRESS = { type: 'spring', stiffness: 500, damping: 30 };
 export const SPRING_SHEET = { type: 'spring', stiffness: 380, damping: 36 };
-export const SPRING_PILL = { type: 'spring', stiffness: 420, damping: 34 };
+export const SPRING_PILL = { type: 'spring', stiffness: 420, damping: 32 };
+export const SPRING_PUSH = { type: 'spring', stiffness: 380, damping: 34 };
 export const TAP = { scale: 0.97 };
 
 /** App-wide: framer-motion follows the system "reduce motion" setting. */
@@ -21,16 +22,18 @@ export function MotionProvider({ children }) {
   return <MotionConfig reducedMotion="user">{children}</MotionConfig>;
 }
 
-/** Route entrance: a 10px rise and fade, keyed by the path so each page settles in on navigation. */
-export function PageTransition({ routeKey, children }) {
+const ENTER = { fade: { opacity: 0 }, push: { opacity: 0, x: 16 }, pop: { opacity: 0, x: -16 } };
+
+/** Page entrance. `kind`: 'fade' between tabs, 'push' when going deeper, 'pop' when going back. */
+export function PageTransition({ routeKey, kind = 'fade', children }) {
   const reduce = useReducedMotion();
   return (
     <motion.div
       key={routeKey}
       className="page-transition"
-      initial={reduce ? false : { opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: EASE_OUT }}
+      initial={reduce ? false : ENTER[kind]}
+      animate={{ opacity: 1, x: 0 }}
+      transition={kind === 'fade' ? { duration: 0.14, ease: 'easeOut' } : SPRING_PUSH}
     >
       {children}
     </motion.div>
@@ -88,7 +91,7 @@ export const MotionLink = motion.create(Link);
 const defaultFormat = (n) => String(Math.round(n));
 
 /**
- * Counts up to `value` (from 0 on first show, from the previous value afterwards). The text is written straight
+ * Counts up to `value` (from 0 on first show, then quickly from the previous value). The text is written straight
  * to the node so a count-up never re-renders React; screen readers get the final value from the parent.
  */
 export function AnimatedNumber({ value, format = defaultFormat, duration = 0.9, className = 'anim-num' }) {
@@ -96,6 +99,7 @@ export function AnimatedNumber({ value, format = defaultFormat, duration = 0.9, 
   const reduce = useReducedMotion();
   const target = Number(value) || 0;
   const from = useRef(reduce ? target : 0);
+  const shown = useRef(false);
 
   useLayoutEffect(() => {
     if (ref.current && !ref.current.textContent) ref.current.textContent = format(from.current);
@@ -107,12 +111,14 @@ export function AnimatedNumber({ value, format = defaultFormat, duration = 0.9, 
     if (reduce || from.current === target) {
       node.textContent = format(target);
       from.current = target;
+      shown.current = true;
       return undefined;
     }
     const controls = animate(from.current, target, {
-      duration, ease: EASE_OUT, onUpdate: (v) => { node.textContent = format(v); },
+      duration: shown.current ? Math.min(duration, 0.25) : duration, ease: EASE_OUT, onUpdate: (v) => { node.textContent = format(v); },
     });
     from.current = target;
+    shown.current = true;
     return () => controls.stop();
     // `format` is a pure formatter; re-running on its identity would restart the count.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -210,6 +216,34 @@ export function ConfirmProvider({ children }) {
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
 
+/** What every full-screen layer needs: first focus, Tab kept inside, Escape to close, and a still page behind it. */
+export function useModal(rootRef, onClose, firstRef) {
+  const close = useRef(onClose);
+  useEffect(() => { close.current = onClose; });
+  useEffect(() => {
+    firstRef.current?.focus({ preventScroll: true });
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    // On document: tapping text or a photo in the layer leaves focus on <body>.
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); close.current(false); return; }
+      if (e.key !== 'Tab') return;
+      const els = [...(rootRef.current?.querySelectorAll(FOCUSABLE) || [])];
+      if (!els.length) return;
+      const at = els.indexOf(document.activeElement);
+      if (e.shiftKey ? at <= 0 : at === -1 || at === els.length - 1) {
+        e.preventDefault();
+        els[e.shiftKey ? els.length - 1 : 0].focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prev;
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [rootRef, firstRef]);
+}
+
 function ConfirmSheet({ request, onClose }) {
   const {
     title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', tone = 'primary',
@@ -221,27 +255,11 @@ function ConfirmSheet({ request, onClose }) {
   const titleId = useId();
   const bodyId = useId();
 
-  useEffect(() => {
-    // Destructive choices start on Cancel; everything else on the confirm button.
-    (tone === 'danger' ? cancelRef : confirmRef).current?.focus({ preventScroll: true });
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = prev; };
-  }, [tone]);
-
-  const onKeyDown = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); onClose(false); return; }
-    if (e.key !== 'Tab') return;
-    const els = [...(panelRef.current?.querySelectorAll(FOCUSABLE) || [])];
-    if (!els.length) return;
-    const first = els[0];
-    const last = els[els.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-  };
+  // Destructive choices start on Cancel; everything else on the confirm button.
+  useModal(panelRef, onClose, tone === 'danger' ? cancelRef : confirmRef);
 
   return (
-    <div className="sheet-root" onKeyDown={onKeyDown}>
+    <div className="sheet-root">
       <motion.div
         className="sheet-backdrop"
         aria-hidden="true"
@@ -261,6 +279,10 @@ function ConfirmSheet({ request, onClose }) {
         animate={narrow ? { y: 0 } : { opacity: 1, y: 0, scale: 1 }}
         exit={narrow ? { y: '100%', transition: { duration: 0.18, ease: 'easeIn' } } : { opacity: 0, y: 12, transition: { duration: 0.16 } }}
         transition={SPRING_SHEET}
+        drag={narrow ? 'y' : false}
+        dragConstraints={{ top: 0, bottom: 0 }}
+        dragElastic={{ top: 0, bottom: 0.7 }}
+        onDragEnd={(_, { offset, velocity }) => { if (offset.y > 90 || velocity.y > 500) onClose(false); }}
       >
         {narrow && <span className="sheet-grabber" aria-hidden="true" />}
         <h2 id={titleId} className="sheet-title">{title}</h2>

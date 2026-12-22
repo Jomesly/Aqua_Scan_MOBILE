@@ -7,6 +7,32 @@
 
 import { DEFAULT_DET_CONF, HEALTHY } from './visionPostProcess.js';
 
+export const MAX_ADJUSTED_COUNT = 500;
+
+function validAdjustedCount(value) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_ADJUSTED_COUNT
+    ? value : null;
+}
+
+function validFishCount(value) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0;
+}
+
+export function effectiveBatchCount(batch) {
+  const raw = batch && typeof batch === 'object' ? batch : {};
+  const adjusted = validAdjustedCount(raw.adjusted_count);
+  return adjusted === null ? validFishCount(raw.fish_count) : adjusted;
+}
+
+export function formatBatchAdjustment(batch) {
+  const raw = batch && typeof batch === 'object' ? batch : {};
+  const fishCount = validFishCount(raw.fish_count);
+  const adjusted = validAdjustedCount(raw.adjusted_count);
+  if (adjusted === null || adjusted === fishCount) return null;
+  const delta = adjusted - fishCount;
+  return `AI counted ${fishCount} · Adjusted ${delta < 0 ? `−${Math.abs(delta)}` : `+${delta}`}`;
+}
+
 export const DEFAULT_SEG_CONF = 0.45;
 export const MAX_BATCH_FISH = 50;
 export const BATCH_CLASS = 'Tilapia';

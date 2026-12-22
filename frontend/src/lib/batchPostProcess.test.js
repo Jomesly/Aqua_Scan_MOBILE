@@ -7,7 +7,9 @@ import {
   AUTO_HEALTHY_CONF,
   AUTO_MAX_SEG_OVERRIDE,
   decideAutoMode,
+  effectiveBatchCount,
   formatBatchAnswer,
+  formatBatchAdjustment,
   formatSegConf,
   normalizeAutoResult,
   normalizeBatchResult,
@@ -69,6 +71,17 @@ test('batch answer reports only tilapia counted and formats segmentation confide
   assert.equal(formatSegConf(0.876), '88%');
   assert.equal(formatSegConf(1), '100%');
   assert.equal(formatSegConf(null), null);
+});
+
+test('batch adjustment helpers validate values and use the signed delta format', () => {
+  assert.equal(effectiveBatchCount({ fish_count: 11 }), 11);
+  assert.equal(effectiveBatchCount({ fish_count: 11, adjusted_count: 15 }), 15);
+  assert.equal(effectiveBatchCount({ fish_count: 11, adjusted_count: 0 }), 0);
+  assert.equal(effectiveBatchCount({ fish_count: 11, adjusted_count: '15' }), 11);
+  assert.equal(formatBatchAdjustment({ fish_count: 11 }), null);
+  assert.equal(formatBatchAdjustment({ fish_count: 11, adjusted_count: 11 }), null);
+  assert.equal(formatBatchAdjustment({ fish_count: 11, adjusted_count: 15 }), 'AI counted 11 · Adjusted +4');
+  assert.equal(formatBatchAdjustment({ fish_count: 11, adjusted_count: 9 }), 'AI counted 11 · Adjusted −2');
 });
 
 test('batch options trim paths and apply confidence defaults', () => {

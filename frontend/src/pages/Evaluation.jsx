@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Download, Scale, Stethoscope, Target } from 'lucide-react';
-import { Card, Disclosure, LoadError, Loading, Notice, Stat } from '../components/ui';
+import { BackLink, Card, Disclosure, LoadError, Loading, Notice, Stat, Toggle } from '../components/ui';
 import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { LineChart } from '../components/charts';
 import { useResource } from '../lib/api';
@@ -110,15 +110,12 @@ export default function Evaluation() {
 
   return (
     <div className="stack">
-      <div className="page-head">
-        <span className="eyebrow">Results &amp; accuracy</span>
+      <BackLink to="/settings">Settings</BackLink>
+      <div className="page-head is-detail">
         <h1>How well does Tilapiers agree with your checks?</h1>
       </div>
       <div className="row-between wrap eval-bar">
-        <label className="toggle">
-          <input type="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} />
-          Include demo data ({data.demo_rounds} of {data.rounds_used} rounds)
-        </label>
+        <Toggle checked={demo} onChange={setDemo}>Include demo data ({data.demo_rounds} of {data.rounds_used} rounds)</Toggle>
         <div className="row export-row" role="group" aria-label="Export">
           <span className="subtle">Export</span>
           <ApiLink className="btn" href="/api/export/fish.csv" download="tilapiers-fish.csv"><Download size={18} aria-hidden="true" />Fish CSV</ApiLink>

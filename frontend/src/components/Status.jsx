@@ -6,9 +6,10 @@ import { NEEDS_ACTION, normalizeHealth } from '../lib/labels';
 import { BATCH_CLASS, formatSegConf } from '../lib/batchPostProcess';
 
 const HEALTH = {
-  Normal: { tone: 'good', Icon: ShieldCheck },
+  // Stored labels stay as they are; every screen says Healthy / Watch / Needs care.
+  Normal: { tone: 'good', Icon: ShieldCheck, label: 'Healthy' },
   Watch: { tone: 'moderate', Icon: Eye },
-  [NEEDS_ACTION]: { tone: 'critical', Icon: OctagonAlert },
+  [NEEDS_ACTION]: { tone: 'critical', Icon: OctagonAlert, label: 'Needs care' },
   'Not screened': { tone: 'unknown', Icon: CircleDashed },
   'Insufficient data': { tone: 'unknown', Icon: HelpCircle, label: 'No data' },
   // Batch photo rounds count tilapia only: neutral, never an alert.
@@ -20,7 +21,7 @@ const READINESS = {
   Ready: { tone: 'good', Icon: CheckCircle2 },
   'Size reached - health review needed': { tone: 'moderate', Icon: ShieldAlert, label: 'Size reached · health review' },
   Approaching: { tone: 'accent', Icon: TrendingUp },
-  'Not Ready': { tone: 'unknown', Icon: Clock },
+  'Not Ready': { tone: 'unknown', Icon: Clock, label: 'Not ready' },
   'Insufficient data': { tone: 'unknown', Icon: HelpCircle, label: 'No data' },
 };
 

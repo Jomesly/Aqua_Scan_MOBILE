@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
-import { Camera, Fish, Loader2, Users } from 'lucide-react';
+import { Camera, Loader2 } from 'lucide-react';
 import { Button, Card, Notice } from './ui';
 import { BatchResult } from './BatchCapture';
 import { ScanningOverlay, useConfirm, useObjectUrl } from './Motion';
 import { api } from '../lib/api';
 import { fishCamera } from '../lib/camera';
-import { formatBatchAnswer } from '../lib/batchPostProcess';
+import { effectiveBatchCount, formatBatchAnswer } from '../lib/batchPostProcess';
+import { countsSaved } from '../lib/countSaver';
 
 const INPUT_ID = 'auto-photo-input';
 
@@ -17,25 +17,6 @@ function singleAnnouncement(fish) {
     return `Detected single fish: ${top.cls} ${Math.round(top.conf * 100)}%`;
   }
   return `Detected single fish (${fish?.code || 'new fish'})`;
-}
-
-/** Four aqua corners that breathe gently: "aim here". Decorative only. */
-function Viewfinder() {
-  const reduce = useReducedMotion();
-  return (
-    <div className="viewfinder" aria-hidden="true">
-      {['tl', 'tr', 'bl', 'br'].map((c) => (
-        <motion.span
-          key={c}
-          className={`vf-corner vf-${c}`}
-          initial={reduce ? false : { scale: 1.25, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ type: 'spring', stiffness: 260, damping: 18, delay: 0.1 }}
-        />
-      ))}
-      <span className="vf-center"><Camera size={30} /></span>
-    </div>
-  );
 }
 
 /**
@@ -65,6 +46,7 @@ export default function AutoCapture({
   const upload = async (file) => {
     if (!file) return;
     setBusy(true);
+    window.scrollTo?.({ top: 0 }); // the photo being checked sits at the top of the page
     setPending(typeof Blob !== 'undefined' && file instanceof Blob ? file : null);
     setErr(null);
     onAnnounce?.('Checking your photo…');
@@ -123,7 +105,7 @@ export default function AutoCapture({
   const removeBatch = async (batch) => {
     const ok = await confirm({
       title: `Delete batch ${batch.n}?`,
-      message: `Delete batch ${batch.n} and its ${batch.fish_count} fish?`,
+      message: `Delete batch ${batch.n} and its ${effectiveBatchCount(batch)} fish?`,
       confirmLabel: 'Delete batch',
       tone: 'danger',
     });
@@ -131,6 +113,7 @@ export default function AutoCapture({
     setDeletingBatchId(batch.id);
     setErr(null);
     try {
+      await countsSaved();
       onRound(await api.del(`/api/rounds/${round.id}/batches/${batch.id}`));
       onAnnounce?.(`Deleted batch ${batch.n}.`);
     } catch (ex) {
@@ -145,6 +128,7 @@ export default function AutoCapture({
     setErr(null);
     onAnnounce?.('Re-checking photo as a single fish…');
     try {
+      await countsSaved();
       const r = await api.post(`/api/rounds/${round.id}/batches/${batch.id}/switch-to-single`, {});
       onRound(r.round);
       const msg = `Switched to single fish: ${singleAnnouncement(r.fish).replace(/^Detected single fish:?\s*/i, '') || r.fish.code}`;
@@ -190,41 +174,50 @@ export default function AutoCapture({
   const hasItems = batches.length > 0 || singleFish.length > 0;
   const takeLabel = hasItems ? 'Take or choose another photo' : 'Take or choose photo';
 
+  // Before the first photo (and while one is being checked) the camera leads; afterwards the result does.
+  const compact = hasItems && !busy;
+
+  const capture = (
+    <section key="capture" className={`card batch-capture capture-hero ${compact ? 'is-compact' : ''} ${!busy && !hasItems ? 'is-first' : ''}`} aria-labelledby="auto-capture-title">
+      <h2 id="auto-capture-title" className={compact ? 'sr-only' : undefined}>Take or choose photo</h2>
+      {busy ? <ScanningOverlay src={previewUrl} /> : null}
+      {!busy && !hasItems ? (
+        <dl className="kv capture-guide">
+          <div><dt>One fish</dt><dd>Checks its health</dd></div>
+          <div><dt>Fish side by side</dt><dd>Counts them</dd></div>
+        </dl>
+      ) : null}
+      {useNativeCamera ? (
+        <Button className={`${hasItems ? '' : 'primary'} batch-take`} icon={Camera} busy={busy} onClick={captureNative}>
+          {takeLabel}
+        </Button>
+      ) : (
+        <label htmlFor={INPUT_ID} className={`btn ${hasItems ? '' : 'primary'} batch-take ${busy ? 'is-busy' : ''}`} aria-disabled={busy || undefined}>
+          <input
+            id={INPUT_ID}
+            className="sr-only"
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={fromInput}
+            disabled={busy}
+          />
+          {busy ? <Loader2 size={20} className="spin" aria-hidden="true" /> : <Camera size={20} aria-hidden="true" />}
+          {takeLabel}
+        </label>
+      )}
+      {/* The result card already shows this answer; screen readers still hear it. */}
+      {!busy && detectedMsg ? <p className={`auto-detected ${compact ? 'sr-only' : 'small'}`} role="status">{detectedMsg}</p> : null}
+      {err ? <Notice kind="error">{err}</Notice> : null}
+    </section>
+  );
+
   return (
     <div className="stack auto-capture">
-      <section className="card batch-capture capture-hero" aria-labelledby="auto-capture-title">
-        <h2 id="auto-capture-title">Take or choose photo</h2>
-        <p className="small muted auto-hint">Point the camera at one fish, or at a group of fish side by side.</p>
-        {busy ? <ScanningOverlay src={previewUrl} /> : <Viewfinder />}
-        <ul className="capture-chips" aria-label="What happens to your photo">
-          <li><Fish size={16} aria-hidden="true" />1 fish → Health check</li>
-          <li><Users size={16} aria-hidden="true" />2+ fish → Count tilapia</li>
-        </ul>
-        {useNativeCamera ? (
-          <Button className={`${hasItems ? '' : 'primary'} batch-take`} icon={Camera} busy={busy} onClick={captureNative}>
-            {takeLabel}
-          </Button>
-        ) : (
-          <label htmlFor={INPUT_ID} className={`btn ${hasItems ? '' : 'primary'} batch-take ${busy ? 'is-busy' : ''}`} aria-disabled={busy || undefined}>
-            <input
-              id={INPUT_ID}
-              className="sr-only"
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={fromInput}
-              disabled={busy}
-            />
-            {busy ? <Loader2 size={20} className="spin" aria-hidden="true" /> : <Camera size={20} aria-hidden="true" />}
-            {takeLabel}
-          </label>
-        )}
-        {!busy && detectedMsg ? <p className="small auto-detected" role="status">{detectedMsg}</p> : null}
-        {err ? <Notice kind="error">{err}</Notice> : null}
-      </section>
+      {compact ? null : capture}
 
       {batches.length > 0 && (
-        <Card title={`Batch photos (${batches.length})`} className="auto-batches">
+        <Card key="batches" title={batches.length > 1 ? `Batch photos (${batches.length})` : undefined} className="auto-batches">
           <div className="stack">
             {batches.map((b, i) => (
               <BatchResult
@@ -233,6 +226,8 @@ export default function AutoCapture({
                 batch={b}
                 latest={i === 0}
                 highlight={latestKey === `batch-${b.id}`}
+                onRound={onRound}
+                onAnnounce={onAnnounce}
                 onDelete={removeBatch}
                 deleting={deletingBatchId === b.id}
                 onSwitchToSingle={switchBatchToSingle}
@@ -244,7 +239,7 @@ export default function AutoCapture({
       )}
 
       {singleFish.length > 0 && (
-        <div className="stack">
+        <div key="fish" className="stack">
           <div className="fish-list">
             {[...singleFish].reverse().map((f) => renderSingleFish(f, {
               highlight: latestKey === `fish-${f.id}`,
@@ -254,6 +249,8 @@ export default function AutoCapture({
           </div>
         </div>
       )}
+
+      {compact ? capture : null}
     </div>
   );
 }

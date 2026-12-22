@@ -241,7 +241,9 @@ class Services:
         if mode == "auto":
             s = a.get("summary") or {}
             if (a.get("health") or {}).get("status") == health.COUNT_ONLY or (
-                s.get("single_fish_count", 0) == 0 and s.get("tilapia_count", 0) > 0
+                s.get("single_fish_count", 0) == 0 and (
+                    s.get("tilapia_count", 0) > 0 or s.get("ai_tilapia_count", 0) > 0
+                )
             ):
                 return health.count_only_assessment(a, capture_mode="auto")
         return a
@@ -422,15 +424,35 @@ class Services:
         return out
 
     def _batches(self, round_id):
-        """One entry per batch photo of a round, oldest first, counted from the fish still in it."""
+        """One entry per batch photo, retaining the raw AI count from its batch metadata."""
         groups = {}
         for p, b in self._batch_photo_rows(round_id):
             g = groups.setdefault(b["id"], {"id": b["id"], "n": b["n"], "raw_url": f"/api/photos/{p['id']}/raw",
                                              "annotated_url": f"/api/photos/{p['id']}/annotated"
                                              if p.get("annotated_path") else None,
-                                             "fish_count": 0, "reasons": self._batch_reasons(p)})
-            g["fish_count"] += 1
+                                             "fish_count": None, "_row_count": 0,
+                                             "adjusted_count": None, "effective_count": 0,
+                                             "reasons": self._batch_reasons(p)})
+            g["_row_count"] += 1
+            raw_count = b.get("fish_count")
+            if isinstance(raw_count, int) and not isinstance(raw_count, bool) and raw_count >= 0:
+                g["fish_count"] = raw_count
+            adjusted = self._valid_adjusted_count(b.get("adjusted_count"))
+            if adjusted is not None and g["adjusted_count"] is None:
+                g["adjusted_count"] = adjusted
+        for g in groups.values():
+            if g["fish_count"] is None:
+                g["fish_count"] = g.pop("_row_count")
+            else:
+                g.pop("_row_count", None)
+            if g["adjusted_count"] == g["fish_count"]:
+                g["adjusted_count"] = None
+            g["effective_count"] = g["adjusted_count"] if g["adjusted_count"] is not None else g["fish_count"]
         return sorted(groups.values(), key=lambda g: g["n"])
+
+    @staticmethod
+    def _valid_adjusted_count(value):
+        return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 500 else None
 
     @staticmethod
     def _batch_reasons(p):
@@ -501,8 +523,51 @@ class Services:
         summary = {k: result[k] for k in ("fish_count", "fish", "reasons", "quality")}
         view = next((b for b in self._batches(round_id) if b["id"] == batch["id"]), None)
         return {**summary, "id": batch["id"], "n": batch["n"],
+                "fish_count": view["fish_count"] if view else result["fish_count"],
+                "adjusted_count": view["adjusted_count"] if view else None,
+                "effective_count": view["effective_count"] if view else result["fish_count"],
                 "annotated_url": view["annotated_url"] if view else None,
                 "raw_url": view["raw_url"] if view else None}
+
+    def set_batch_adjustment(self, round_id, batch_id, body):
+        """Atomically apply a farmer count to every current photo row in a batch."""
+        r = self._round_row(round_id)
+        if r["status"] != "draft":
+            raise Invalid("A completed round cannot be edited.")
+        rows = [(p, b) for p, b in self._batch_photo_rows(round_id) if b["id"] == str(batch_id)]
+        if not rows:
+            raise NotFound("Batch photo not found")
+        if not isinstance(body, dict) or "adjusted_count" not in body:
+            raise Invalid("adjusted_count is required.")
+        value = body["adjusted_count"]
+        if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
+            raise Invalid("adjusted_count must be an integer or null.")
+        if value is not None and not 0 <= value <= 500:
+            raise Invalid("adjusted_count must be between 0 and 500.")
+        raw_count = next((b.get("fish_count") for _, b in rows
+                          if isinstance(b.get("fish_count"), int) and not isinstance(b.get("fish_count"), bool)
+                          and b.get("fish_count") >= 0), len(rows))
+        stored = None if value is None or value == raw_count else value
+        with self.db._lock:
+            try:
+                self.db.conn.execute("BEGIN")
+                for p, _ in rows:
+                    result = json.loads(p.get("result_json") or "{}")
+                    batch = result.get("batch")
+                    if not isinstance(batch, dict):
+                        continue
+                    if stored is None:
+                        batch.pop("adjusted_count", None)
+                    else:
+                        batch["adjusted_count"] = stored
+                    result["batch"] = batch
+                    self.db.conn.execute("UPDATE photos SET result_json = ? WHERE id = ?",
+                                         (json.dumps(result), p["id"]))
+                self.db.conn.commit()
+            except Exception:
+                self.db.conn.rollback()
+                raise
+        return self.get_round(round_id)
 
     def upload_batch_photo(self, round_id, data):
         """Batch photo: every tilapia found becomes a fish of this round (code B<n>-<index>)."""
@@ -771,6 +836,11 @@ class Services:
             batch_fish = [f for f in fish if f["id"] in batch_ids]
             single_fish = [f for f in fish if f["id"] not in batch_ids]
         pure_count_only = mode == "batch" or (mode == "auto" and len(single_fish) == 0 and len(batch_fish) > 0)
+        batch_views = self._batches(round_id)
+        ai_batch_count = sum(b["fish_count"] for b in batch_views) if batch_views else len(batch_fish)
+        effective_batch_count = sum(b["effective_count"] for b in batch_views)
+        if mode == "batch" and not batch_views:
+            effective_batch_count = ai_batch_count
 
         h = health.pond_status([f["status"] for f in single_fish], t)
         measure_pool = fish if mode == "batch" else single_fish
@@ -791,9 +861,10 @@ class Services:
         model = self.active_weight_model()
         a = {
             "health": h, "readiness": ready, "growth": growth,
-            "summary": {"n_fish": len(fish), "n_screened": sum(1 for f in single_fish if f["cls"]),
+            "summary": {"n_fish": len(single_fish) + effective_batch_count, "n_screened": sum(1 for f in single_fish if f["cls"]),
                         "single_fish_count": len(single_fish),
-                        "tilapia_count": len(batch_fish),
+                        "tilapia_count": effective_batch_count,
+                        "ai_tilapia_count": ai_batch_count,
                         "n_measured": len(weights), "avg_weight_g": size["mean_weight_g"],
                         "biomass_kg": biomass, "count_used": count, "cv": size["cv"],
                         "share_at_target": size["share_at_target"], "mean_k": mean_k, "classes": classes,
@@ -827,6 +898,9 @@ class Services:
                 "health": a["health"]["status"], "readiness": a["readiness"]["status"],
                 "avg_weight_g": a["summary"]["avg_weight_g"], "biomass_kg": a["summary"]["biomass_kg"],
                 "n_fish": a["summary"]["n_fish"], "refer": a["summary"]["status_counts"].get(health.REFER, 0),
+                "ai_tilapia_count": a["summary"].get("ai_tilapia_count", a["summary"].get("tilapia_count", 0)),
+                "adjusted_tilapia_count": a["summary"].get("tilapia_count", 0),
+                "effective_tilapia_count": a["summary"].get("tilapia_count", 0),
                 # Count-only rounds carry no health verdict, not even a stored technician one (v1.1.0 rows).
                 "tech_health": None if is_count_only else r["tech_health"],
                 "tech_readiness": r["tech_readiness"]}

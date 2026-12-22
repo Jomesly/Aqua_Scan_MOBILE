@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  ChevronLeft, ChevronRight, Database, Download, FileText, FlaskConical, RefreshCw, RotateCcw, Save, Scale,
+  ChevronRight, Database, Download, FileText, FlaskConical, RefreshCw, RotateCcw, Save, Scale,
   SlidersHorizontal, SunMoon, Upload, UserRound,
 } from 'lucide-react';
-import { Button, Card, Disclosure, Field, LoadError, Loading, Notice, Segmented, useToast } from '../components/ui';
+import { BackLink, Button, Card, Disclosure, Field, LoadError, Loading, Notice, Segmented, Toggle, useToast } from '../components/ui';
 import { useConfirm } from '../components/Motion';
 import { ThemeToggle } from '../components/Shell';
 import { ApiLink } from '../components/ApiMedia';
@@ -25,9 +25,9 @@ function SettingsRow({ to, icon: Icon, label, hint }) {
   return (
     <li>
       <Link to={to} className="settings-row">
-        <Icon size={20} aria-hidden="true" />
+        <Icon size={22} aria-hidden="true" />
         <span><strong>{label}</strong><small>{hint}</small></span>
-        <ChevronRight size={18} aria-hidden="true" className="settings-chev" />
+        <ChevronRight size={20} aria-hidden="true" className="row-chev" />
       </Link>
     </li>
   );
@@ -76,8 +76,8 @@ function Cutoffs() {
       <Notice kind={data.confirmed ? 'success' : 'warn'}>
         {data.confirmed
           ? 'These cutoffs are marked as confirmed with BFAR.'
-          : <>These cutoffs are <strong>provisional</strong>. The study sets them with BFAR from the first sampling rounds.</>}
-        {' '}Changes apply to draft rounds immediately. Completed rounds keep the cutoffs they were assessed with.
+          : <>These cutoffs are <strong>provisional</strong>. The study sets them with BFAR from the first scans.</>}
+        {' '}Changes apply to unfinished scans right away. Finished scans keep the cutoffs they were checked with.
       </Notice>
       {act.error && <Notice kind="error">{act.error}</Notice>}
       {Object.entries(data.groups).map(([g, keys]) => (
@@ -93,11 +93,9 @@ function Cutoffs() {
           </div>
         </Card>
       ))}
-      <label className="toggle">
-        <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-        These values were confirmed with BFAR
-      </label>
-      <div className="sticky-actions">
+      <Toggle checked={confirmed} onChange={setConfirmed}>These values were confirmed with BFAR</Toggle>
+      {/* Floats only once there is something to save, so it never covers a form that is just being read. */}
+      <div className={`sticky-actions ${changed ? '' : 'is-resting'}`}>
         <Button className="primary" icon={Save} busy={act.busy === 'save'} disabled={!changed} onClick={save}>Save cutoffs</Button>
         <button type="button" className="btn ghost" onClick={() => setVals(data.defaults)}><RotateCcw size={16} aria-hidden="true" />Load defaults</button>
       </div>
@@ -153,7 +151,7 @@ function WeightModel() {
       </Card>
       <Card title="Fit from recorded fish">
         <p>{rows} fish have a scale weight together with an image length and area. At least {data.min_rows} are needed.</p>
-        <label className="toggle"><input type="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} />Include demo data</label>
+        <Toggle checked={demo} onChange={setDemo}>Include demo data</Toggle>
         {act.error && <Notice kind="error">{act.error}</Notice>}
         <div className="row wrap" style={{ marginTop: 12 }}>
           <Button className="primary" icon={Scale} busy={act.busy === 'fit'} disabled={rows < data.min_rows} onClick={fit}>Fit weight model</Button>
@@ -199,7 +197,7 @@ function Backup() {
   return (
     <div className="grid-2">
       <Card title="Back up" icon={Download}>
-        <p>Downloads one .zip with the database (ponds, rounds, fish, cutoffs, models) and all photos.</p>
+        <p>Downloads one .zip with the database (ponds, scans, fish, cutoffs, models) and all photos.</p>
         <ApiLink className="btn primary" href="/api/backup" download="tilapiers-backup.zip" style={{ marginTop: 12 }}><Download size={18} aria-hidden="true" />Download backup</ApiLink>
       </Card>
       <Card title="Restore" icon={Upload}>
@@ -289,9 +287,8 @@ export default function Maintenance() {
     const Panel = PANELS[section.key];
     return (
       <div className="stack">
-        <Link to="/settings" className="back-link"><ChevronLeft size={18} aria-hidden="true" />Settings</Link>
-        <div className="page-head">
-          <span className="eyebrow">Settings</span>
+        <BackLink to="/settings">Settings</BackLink>
+        <div className="page-head is-detail">
           <h1>{section.label}</h1>
         </div>
         <Panel />
@@ -302,11 +299,10 @@ export default function Maintenance() {
   return (
     <div className="stack narrow">
       <div className="page-head">
-        <span className="eyebrow">Settings</span>
         <h1>Settings</h1>
       </div>
       <nav aria-label="Settings sections" className="settings-groups">
-        <h2 className="section-label" id="settings-general">General &amp; everyday</h2>
+        <h2 className="group-head" id="settings-general">General</h2>
         <ul className="settings-index card flush" aria-labelledby="settings-general">
           {SECTIONS.filter((s) => s.group === 'general').map(({ key, label, hint, icon }) => (
             <SettingsRow key={key} to={`/settings?tab=${key}`} icon={icon} label={label} hint={hint} />
@@ -321,7 +317,7 @@ export default function Maintenance() {
           </li>
         </ul>
 
-        <h2 className="section-label" id="settings-advanced">Advanced &amp; thesis tools</h2>
+        <h2 className="group-head" id="settings-advanced">Advanced</h2>
         <ul className="settings-index card flush" aria-labelledby="settings-advanced">
           <SettingsRow to="/evaluation" icon={FlaskConical} label="Results & accuracy" hint="Benchmarks, agreement with your checks, CSV exports" />
           {SECTIONS.filter((s) => s.group === 'advanced').map(({ key, label, hint, icon }) => (

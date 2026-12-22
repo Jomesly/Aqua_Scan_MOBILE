@@ -1,12 +1,17 @@
-import { useState } from 'react';
-import { ArrowLeftRight, Camera, Loader2, Maximize2, Trash2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ArrowLeftRight, Camera, Loader2, Maximize2, Minus, Plus, Trash2 } from 'lucide-react';
 import { Button, Disclosure, Notice } from './ui';
 import { ApiImage } from './ApiMedia';
 import { TilapiaBadge } from './Status';
+import { PhotoZoom } from './PhotoZoom';
 import { AnimatedNumber, ScanningOverlay, useConfirm, useObjectUrl } from './Motion';
 import { api } from '../lib/api';
 import { fishCamera } from '../lib/camera';
-import { BATCH_SCREENING_NOTE, batchReasons, formatBatchAnswer } from '../lib/batchPostProcess';
+import {
+  BATCH_SCREENING_NOTE, MAX_ADJUSTED_COUNT, batchReasons, effectiveBatchCount, formatBatchAdjustment, formatBatchAnswer,
+} from '../lib/batchPostProcess';
+import { batchTotal } from '../lib/batchTotals';
+import { countsSaved, saveCount } from '../lib/countSaver';
 
 const INPUT_ID = 'batch-photo-input';
 
@@ -20,37 +25,111 @@ function batchFish(round, batchId) {
 
 const answerOf = (batch) => formatBatchAnswer(batch);
 
-/** "12 tilapia counted" with the number counting up. Text content always ends as formatBatchAnswer's. */
-export function CountAnswer({ count, className = 'batch-answer' }) {
+/** "12 tilapia counted" with the number counting up, or "15 tilapia" once a person has corrected the AI's count. */
+export function CountAnswer({ count, adjusted = false, className = 'batch-answer' }) {
   const n = Math.max(0, Math.trunc(Number(count) || 0));
-  const rest = formatBatchAnswer({ fish_count: n }).replace(/^\d+/, '');
+  const rest = adjusted ? ' tilapia' : formatBatchAnswer({ fish_count: n }).replace(/^\d+/, '');
   return <p className={className}><AnimatedNumber value={n} />{rest}</p>;
 }
 
 /**
+ * The farmer's correction of one batch count. The new number shows at once; the AI's own count is never changed.
+ * `shown` is the batch as it should look right now.
+ */
+function useAdjust(roundId, batch, onRound, onAnnounce) {
+  const [draft, setDraft] = useState(undefined);
+  const [error, setError] = useState(null);
+  const listening = useRef(false);
+  const shown = draft === undefined ? batch : { ...batch, adjusted_count: draft };
+  const adjust = async (count) => {
+    const value = count === batch.fish_count ? null : count;
+    setDraft(value);
+    setError(null);
+    onAnnounce?.(`${count} tilapia`);
+    const saved = saveCount(`${roundId}/${batch.id}`, value, (adjusted) => (
+      api.patch(`/api/rounds/${roundId}/batches/${batch.id}`, { adjusted_count: adjusted })
+    ));
+    if (listening.current) return; // the first tap reports for all of them
+    listening.current = true;
+    try {
+      onRound(await saved);
+    } catch (ex) {
+      const message = `The count was not saved. ${ex.message}`;
+      setError(message);
+      onAnnounce?.(message);
+      // An earlier tap may have been saved: show what is stored.
+      await api.get(`/api/rounds/${roundId}`).then(onRound, () => {});
+    } finally {
+      listening.current = false;
+      setDraft(undefined);
+    }
+  };
+  return { shown, adjust, error };
+}
+
+/** − 15 + for fish the photo hides. Reset goes back to the AI's count. */
+function CountStepper({ batch, count, onAdjust, disabled }) {
+  const groupRef = useRef(null);
+  return (
+    <div className="count-row">
+      {count !== batch.fish_count ? (
+        <button type="button" className="btn ghost sm count-reset" disabled={disabled} aria-label={`Reset to the AI count, ${batch.fish_count}`}
+          onClick={() => { onAdjust(batch.fish_count); groupRef.current?.focus({ preventScroll: true }); }}>Reset</button>
+      ) : <span className="count-label" aria-hidden="true">Correct the count</span>}
+      <div className="stepper" role="group" aria-label={`Correct the count of batch ${batch.n}`} tabIndex={-1} ref={groupRef}>
+        <button type="button" aria-label="One fish less" disabled={disabled || count <= 0} onClick={() => onAdjust(count - 1)}>
+          <Minus size={22} aria-hidden="true" />
+        </button>
+        <span className="stepper-count"><AnimatedNumber value={count} /></span>
+        <button type="button" aria-label="One fish more" disabled={disabled || count >= MAX_ADJUSTED_COUNT} onClick={() => onAdjust(count + 1)}>
+          <Plus size={22} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
  * One batch photo: "N tilapia counted", the annotated photo and the numbered list (#1 · Tilapia · 87%).
- * `onDelete` and `onSwitchToSingle` are optional: a completed round shows the same view read-only.
+ * `onRound`, `onDelete` and `onSwitchToSingle` are optional: a completed round shows the same view read-only.
  */
 export function BatchResult({
-  round, batch, latest, highlight = false, onDelete, deleting, onSwitchToSingle, switching,
+  round, batch, latest, highlight = false, onRound, onAnnounce, onDelete, deleting, onSwitchToSingle, switching,
 }) {
-  const [zoomed, setZoomed] = useState(false);
+  const [zoomFrom, setZoomFrom] = useState(null);
+  const photoRef = useRef(null);
+  const { shown, adjust, error } = useAdjust(round.id, batch, onRound, onAnnounce);
+  const count = effectiveBatchCount(shown);
+  const adjustment = formatBatchAdjustment(shown);
+  const alt = `Batch photo ${batch.n}: ${adjustment ? `${count} tilapia. ${adjustment}` : answerOf(batch)}`;
+  const closeZoom = () => {
+    setZoomFrom(null);
+    photoRef.current?.focus({ preventScroll: true });
+  };
   const fish = batchFish(round, batch.id);
   const notes = batchReasons(batch.reasons);
   return (
     <div id={`batch-${batch.id}`} className={`batch-result ${highlight ? 'is-latest' : ''}`}>
-      <CountAnswer count={batch.fish_count} className={`batch-answer ${latest ? 'lg' : ''}`} />
+      <div className="batch-head">
+        <CountAnswer count={count} adjusted={adjustment !== null} className={`batch-answer ${latest ? 'lg' : ''}`} />
+        {/* The line is always there while the count can change, so the buttons below stay under the thumb. */}
+        {adjustment || onRound ? <p className="batch-sub">{adjustment || 'Some fish hidden? Correct the count below.'}</p> : null}
+      </div>
       {batch.annotated_url ? (
-        <button type="button" className={`batch-photo-btn ${zoomed ? 'is-zoomed' : ''}`} aria-pressed={zoomed}
-          title={zoomed ? 'Tap to shrink the photo' : 'Tap to see the photo larger'} onClick={() => setZoomed((z) => !z)}>
-          <ApiImage className="batch-photo" src={batch.annotated_url} alt={`Batch photo ${batch.n}: ${answerOf(batch)}`}
-            loading="lazy" />
-          <span className="batch-photo-hint" aria-hidden="true"><Maximize2 size={14} />{zoomed ? 'Smaller' : 'Larger'}</span>
-        </button>
+        <>
+          <button type="button" className="batch-photo-btn" aria-haspopup="dialog" title="Tap to see the photo larger" ref={photoRef}
+            onClick={(e) => setZoomFrom(e.currentTarget.getBoundingClientRect())}>
+            <ApiImage className="batch-photo" src={batch.annotated_url} alt={alt} loading="lazy" />
+            <span className="batch-photo-hint" aria-hidden="true"><Maximize2 size={14} />Larger</span>
+          </button>
+          <PhotoZoom src={batch.annotated_url} alt={alt} origin={zoomFrom} onClose={closeZoom} />
+        </>
       ) : null}
+      {onRound ? <CountStepper batch={batch} count={count} onAdjust={adjust} disabled={Boolean(deleting || switching)} /> : null}
+      {error ? <Notice kind="error">{error}</Notice> : null}
       {notes.length ? <p className="xs muted">{notes.join(' ')}</p> : null}
       {fish.length ? (
-        <Disclosure summary={`Fish list (${fish.length})`} defaultOpen={latest} card={false} className="batch-list">
+        <Disclosure summary={`Fish list (${fish.length})`} card={false} className="batch-list">
           <ol className="batch-fish">
             {fish.map(({ f, b }) => (
               <li key={f.id}>
@@ -70,7 +149,7 @@ export function BatchResult({
             </Button>
           ) : null}
           {onDelete ? (
-            <Button className="sm ghost" icon={Trash2} busy={deleting} disabled={switching}
+            <Button className="sm ghost destructive" icon={Trash2} busy={deleting} disabled={switching}
               onClick={() => onDelete(batch)}>
               Delete batch {batch.n}
             </Button>
@@ -84,15 +163,15 @@ export function BatchResult({
 /** Every batch photo of a round, newest first, read-only (completed rounds). */
 export function BatchResults({ round }) {
   const batches = [...(round.batches || [])].reverse();
-  const total = batches.reduce((n, b) => n + (Number(b.fish_count) || 0), 0);
+  const adjusted = batches.some((b) => formatBatchAdjustment(b) !== null);
   return (
     <section className="card batch-capture" aria-labelledby="batch-results-title">
       <h2 id="batch-results-title">Batch photos</h2>
-      <CountAnswer count={total} className="batch-answer lg" />
-      <p className="small muted">{BATCH_SCREENING_NOTE}</p>
+      {batches.length > 1 && <CountAnswer count={batchTotal(round)} adjusted={adjusted} className="batch-answer lg" />}
       {batches.length ? batches.map((b, i) => (
-        <BatchResult key={b.id} round={round} batch={b} latest={i === 0} />
-      )) : <p className="muted">No batch photos in this round.</p>}
+        <BatchResult key={b.id} round={round} batch={b} latest={batches.length === 1 && i === 0} />
+      )) : <p className="muted">No batch photos in this scan.</p>}
+      <p className="group-foot">{BATCH_SCREENING_NOTE}</p>
     </section>
   );
 }
@@ -156,13 +235,14 @@ export default function BatchCapture({ round, onRound, onAnnounce }) {
   const remove = async (batch) => {
     const ok = await confirm({
       title: `Delete batch ${batch.n}?`,
-      message: `Delete batch ${batch.n} and its ${batch.fish_count} fish?`,
+      message: `Delete batch ${batch.n} and its ${effectiveBatchCount(batch)} fish?`,
       confirmLabel: 'Delete batch',
       tone: 'danger',
     });
     if (!ok) return;
     setDeleting(batch.id);
     try {
+      await countsSaved();
       onRound(await api.del(`/api/rounds/${round.id}/batches/${batch.id}`));
     } catch (ex) {
       setErr(ex.message);
@@ -190,14 +270,15 @@ export default function BatchCapture({ round, onRound, onAnnounce }) {
       {busy ? <ScanningOverlay src={previewUrl} label="Counting tilapia…" /> : null}
       {err ? <Notice kind="error">{err}</Notice> : null}
       {latest ? (
-        <BatchResult round={round} batch={latest} latest onDelete={remove} deleting={deleting === latest.id} />
+        <BatchResult round={round} batch={latest} latest onRound={onRound} onAnnounce={onAnnounce} onDelete={remove}
+          deleting={deleting === latest.id} />
       ) : null}
       {earlier.length ? (
         <Disclosure summary={`Earlier batch photos (${earlier.length})`} card={false}>
           <div className="stack">
             {earlier.map((b) => (
-              <BatchResult key={b.id} round={round} batch={b} latest={false} onDelete={remove}
-                deleting={deleting === b.id} />
+              <BatchResult key={b.id} round={round} batch={b} latest={false} onRound={onRound} onAnnounce={onAnnounce}
+                onDelete={remove} deleting={deleting === b.id} />
             ))}
           </div>
         </Disclosure>
