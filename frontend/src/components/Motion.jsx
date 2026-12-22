@@ -15,6 +15,7 @@ export const SPRING_PRESS = { type: 'spring', stiffness: 500, damping: 30 };
 export const SPRING_SHEET = { type: 'spring', stiffness: 380, damping: 36 };
 export const SPRING_PILL = { type: 'spring', stiffness: 420, damping: 32 };
 export const SPRING_PUSH = { type: 'spring', stiffness: 380, damping: 34 };
+export const SPRING_POP = { type: 'spring', stiffness: 520, damping: 22 };
 export const TAP = { scale: 0.97 };
 
 /** App-wide: framer-motion follows the system "reduce motion" setting. */
@@ -38,6 +39,45 @@ export function PageTransition({ routeKey, kind = 'fade', children }) {
       {children}
     </motion.div>
   );
+}
+
+/**
+ * A soft glow behind the top of a page, in the colour of its status ('good', 'moderate', 'critical'). It fades in once and
+ * only repeats what the status already says in words. Place it first inside the page.
+ */
+export function AmbientWash({ mood }) {
+  const reduce = useReducedMotion();
+  if (!mood) return null;
+  return (
+    <motion.span key={mood} className="ambient-wash" data-mood={mood} aria-hidden="true"
+      initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.6, ease: 'easeOut' }} />
+  );
+}
+
+/** A new result springs into place. `when` is read on first show only, so results that were already there stay still. */
+export function ResultPop({ when, children, ...rest }) {
+  const reduce = useReducedMotion();
+  return (
+    <motion.div initial={when && !reduce ? { opacity: 0, y: 14, scale: 0.97 } : false} animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={SPRING_PUSH} {...rest}>
+      {children}
+    </motion.div>
+  );
+}
+
+/** A number that gives a small spring whenever it changes, for a value the finger is changing. */
+export function PopNumber({ value, className = 'pop-num' }) {
+  const ref = useRef(null);
+  const last = useRef(value);
+  const reduce = useReducedMotion();
+  useEffect(() => {
+    if (last.current === value) return undefined;
+    last.current = value;
+    if (reduce) return undefined;
+    const controls = animate(ref.current, { scale: [1.2, 1] }, SPRING_POP);
+    return () => controls.stop();
+  }, [value, reduce]);
+  return <span ref={ref} className={className}>{value}</span>;
 }
 
 const STAGGER = { hidden: {}, show: { transition: { staggerChildren: 0.045 } } };

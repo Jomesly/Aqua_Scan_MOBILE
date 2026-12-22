@@ -4,14 +4,15 @@ import { Archive, ArchiveRestore, Camera, ChevronRight, ListChecks, Pencil, X } 
 import { ActionMenu, BackLink, Card, Disclosure, Empty, LoadError, Loading, Notice, ResponsiveList, Stat, useToast } from '../components/ui';
 import { DemoTag, HealthBadge, ReadinessBadge, StatusPill, plainHealth } from '../components/Status';
 import { CountAnswer } from '../components/BatchCapture';
-import { MotionLink, SPRING_PRESS, TAP } from '../components/Motion';
+import { AmbientWash, MotionLink, SPRING_PRESS, TAP } from '../components/Motion';
 import { GrowthChart } from '../components/charts';
 import { CriteriaList } from '../components/Assessment';
 import { cleanPondPayload, PondForm } from './Ponds';
 import { api, useResource } from '../lib/api';
 import { fmtDate, fmtNum, fmtPct } from '../lib/format';
 import { normalizeHealth } from '../lib/labels';
-import { lastHealthCheck } from '../lib/pondStatus';
+import { isCountOnly, lastHealthCheck, moodOf } from '../lib/pondStatus';
+import { playError } from '../lib/soundFx';
 import { BATCH_SCREENING_NOTE, formatBatchAnswer } from '../lib/batchPostProcess';
 
 /**
@@ -25,7 +26,7 @@ function CurrentStatus({ latest, a, rounds }) {
   const earlier = countOnly ? lastHealthCheck(rounds) : null;
   const weight = a.summary?.avg_weight_g ?? earlier?.avg_weight_g;
   return (
-    <section className="card pond-status" aria-labelledby="pond-status-h">
+    <section className="card pond-status" data-mood={moodOf(earlier?.health || a.health.status) || undefined} aria-labelledby="pond-status-h">
       <h2 id="pond-status-h" className="sr-only">Current pond status</h2>
       <StatusPill health={earlier?.health || a.health.status} />
       <p className="pond-status-line">
@@ -55,6 +56,8 @@ export default function Pond() {
   const { pond, latest, rounds, growth, points } = data;
   const a = latest?.assessment;
   const t = a?.thresholds;
+  const status = a?.health?.status;
+  const mood = moodOf((isCountOnly({ health: status }) && lastHealthCheck(rounds)?.health) || status);
 
   const savePond = async (p) => {
     setBusy('save');
@@ -66,6 +69,7 @@ export default function Pond() {
       reload();
     } catch (e) {
       setActError(e.message);
+      playError();
     } finally {
       setBusy(null);
     }
@@ -80,6 +84,7 @@ export default function Pond() {
       reload();
     } catch (e) {
       setActError(e.message);
+      playError();
     } finally {
       setBusy(null);
     }
@@ -87,6 +92,7 @@ export default function Pond() {
 
   return (
     <div className="stack has-dock">
+      <AmbientWash mood={mood} />
       <BackLink to="/ponds">Ponds</BackLink>
       <div className="page-head is-detail has-menu">
         <div>

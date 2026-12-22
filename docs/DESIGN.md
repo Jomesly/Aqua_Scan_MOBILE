@@ -33,8 +33,21 @@ while the AI is working), visual density 4 (daily app, roomy).
 | Switches | `Toggle` in `ui.jsx`: 51 x 31 track, 27px white knob, teal when on. The control is a real checkbox |
 | Segments | One pill slides between options (`layoutId`), in a `--surface-3` track |
 | Main action | On phones below 1024px, `.has-dock` + `.thumb-dock` rest the one main button just above the tab bar. 52 to 54px pill |
-| Bars | Frosted. Back link top left; the page title appears in the bar once the large title scrolls away |
+| Bars | Frosted glass (see Materials). Back link top left; the page title appears in the bar once the large title scrolls away |
 | Tab bar | Flat, full width, four equal tabs. Hidden on phones while scanning (`body.is-scanning`); the save bar replaces it |
+
+Materials (v2.6.0; a web approximation of Apple's vibrancy, built from CSS only):
+
+| Material | Rule |
+|---|---|
+| Ambient wash | `AmbientWash` behind the top of a pond page and a scan. One mood at a time: `--mood-good` teal, `--mood-moderate` harvest gold, `--mood-critical` crimson, 0.10 light and about 0.14 dark. It fades out below the bar and at the sides, never shows an edge, never moves and never takes a tap |
+| Mood card | The answer card carries the same mood in its top corner (`data-mood`). The wash repeats the status; the icon and word still say it |
+| Glass | `--glass`: `saturate(1.9) blur(24px)` over a translucent tint, with `--specular`, a 0.5px inner top highlight. Only on things that float over content: top bar, tab bar, save bar, sheets, zoom controls, capsules. Never on a card in the page |
+| Grain | `--grain`: inline SVG `feTurbulence`, 0.025 light and 0.035 dark, on mood cards, sheets and the viewfinder card. If you can see it at arm's length, it is too strong |
+| Fallback | `prefers-reduced-transparency` turns all glass into solid surfaces |
+
+- Contrast is measured with every glow at full strength behind the text: 4.5:1 or it does not ship (`e2e/sensory.spec.js`).
+- Teal and status-coloured text does not sit straight on the wash. It goes on a card or in the bar.
 
 Screen rules:
 - Answer first: the result, then what to do, then figures. Method and thesis figures stay behind a row.
@@ -156,6 +169,10 @@ With *reduce motion* on, content appears in its final state immediately and loop
 | `spring.pill` | stiffness 420, damping 32, `layoutId` | segmented controls, active item in the desktop sidebar |
 | `count` | 0.9s ease-out on first show, at most 0.25s after that | `AnimatedNumber` count-up |
 | `scan` | 1.6s, ease-in-out, repeat, mirror | scan beam while the AI runs |
+| `spring.pop` | `SPRING_POP`, scale and opacity, once | a new result card (`ResultPop`), the stepper number (`PopNumber`) |
+| `capsule` | in: y -20 → 0, scale 0.92 → 1, spring. Out: 160ms | floating notifications |
+| `check` | two strokes, 110ms then 200ms, once | `DrawnCheck` in good capsules and beside "Scan result" after saving |
+| `finder` | 700ms, once per hover or focus | pulse on the viewfinder corners. Never while idle |
 | `reveal` | 0.5s, y 18 → 0, once, 15% in view | landing sections |
 
 Rows that open (`<details>`, "See all N fish") never animate height. The layout changes once, then everything below
@@ -165,15 +182,36 @@ still owns the open state, so keyboard and screen readers work as usual.
 Exit is faster than enter (sheets close in ~180ms). Nothing loops forever except the scan beam and sonar ring,
 which exist only while a photo is being analysed.
 
+Hover (only inside `@media (hover: hover)`, so a tap never leaves a stuck state): rows tint and their chevron moves 2px
+right; filled and soft buttons lift 1px with a tinted halo; photos zoom to 1.015 inside their rounded frame. Hover uses the
+separate `translate` and `scale` properties, so it never fights the spring on `transform`. The halo fades with `opacity`.
+
 Components live in `frontend/src/components/Motion.jsx`: `PageTransition`, `StaggerList`, `StaggerItem`,
 `AnimatedNumber`, `ScanningOverlay`, `ConfirmProvider` / `useConfirm` (the `ConfirmSheet`), `PressScale`,
-`Reveal`.
+`Reveal`, `AmbientWash`, `ResultPop`, `PopNumber`.
+
+### Sound
+
+`frontend/src/lib/soundFx.js` makes every sound with the Web Audio API. No audio files, no network. Quiet by design:
+gain never above 0.12, 20 to 140ms.
+
+| Cue | Sound | When |
+|---|---|---|
+| `playTap` | 22ms soft tick | − / +, switches, segments, bottom tabs |
+| `playShutter` | 45ms camera click | Take or choose photo |
+| `playScanSuccess` | 110ms, two notes: a rising fifth, or a calm double tone for `'alert'` | the AI finishes |
+| `playComplete` | 140ms rising triad | a scan is saved |
+| `playError` | 60ms low thud | a save or check fails |
+
+- Sound only confirms what the screen already says. It never carries news alone, and an alert is never an alarm.
+- Settings, General, "Sound effects" turns it off. The choice stays on the phone (`aquascan_sound_fx`, on by default).
+- Nothing plays before the first touch. If audio is blocked or missing, the app stays silent and logs nothing.
 
 ## 7. Components
 
 - **Tab bar and top bar**: see section 0.
 - **Pond row** (Home): latest photo or status icon, pond name, status, one line with the check date.
-- **Capture**: one "Take or choose photo" button. While the AI works the photo preview shows the `ScanningOverlay` with
+- **Capture**: one "Take or choose photo" button, with the short guide framed by viewfinder corners. While the AI works the photo preview shows the `ScanningOverlay` with
   "Checking your photo…". After a result it shrinks to "Take or choose another photo" below the result.
 - **Single-fish result**: photo, one verdict ("Healthy tilapia", "Skin erosion found", "Red sores found"), how sure, one
   guidance sentence, then rows for technical details, the other side, and weight and length.
@@ -183,9 +221,13 @@ Components live in `frontend/src/components/Motion.jsx`: `PageTransition`, `Stag
   so the buttons never move under the thumb. A saved scan shows both numbers, without buttons.
 - **PhotoZoom**: the photo grows from where it was tapped, on black in both themes. Tap or the zoom button goes 2.5x closer,
   then drag to look around. Done at the bottom, a tap beside the photo, Escape or Android Back closes it.
-- **ConfirmSheet**: bottom sheet on phones, centred dialog on desktop; backdrop blur; title, one sentence,
+- **ConfirmSheet**: bottom sheet on phones, centred dialog on desktop; the sheet is glass over a plain dark scrim; title, one sentence,
   a primary (or danger) confirm and a Cancel, stacked, 52px each. Escape, backdrop tap and, on phones, pulling the sheet down cancel; focus is trapped and returns to the
   trigger. It replaces every `window.confirm()`.
+- **Notification capsule** (`useToast`): one glass pill, top centre, below the safe area. Icon plus a few words ("Scan saved",
+  "11 tilapia counted", "Count updated to 15"). One at a time: a new one replaces the old, and repeated count changes update
+  the same pill. Leaves after 3.2s (alerts 4.6s) or on a tap. Announced politely. A failed save says
+  "Not saved." and why, and leaves the screen as it was, so the person can try again.
 
 ## 8. Frozen and preserved
 
@@ -196,3 +238,4 @@ Components live in `frontend/src/components/Motion.jsx`: `PageTransition`, `Stag
 - Every route, `?tab=` deep link, CSV export, backup/restore, auto single/batch capture, the 1-tap mode switch,
   Side B capture and offline SQLite behaviour is unchanged. v2.5.0 also adds the batch count
   correction (`adjusted_count`) to the API and the offline store, with no database schema change.
+- v2.6.0 is look, sound and motion only: no change to the models, the API, the database or the Android code.

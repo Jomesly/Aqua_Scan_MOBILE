@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isCountOnly, lastHealthCheck, roundPhoto, urgency } from './pondStatus.js';
+import { isCountOnly, lastHealthCheck, moodOf, roundPhoto, scanMood, urgency } from './pondStatus.js';
 
 test('a count-only check does not hide the last health result', () => {
   const rounds = [
@@ -29,4 +29,22 @@ test('the round photo prefers a fish that needs care, then the batch photo', () 
   assert.equal(roundPhoto({ fish: [fish('Normal', 'a'), fish('Needs action', 'b')] }), 'b');
   assert.equal(roundPhoto({ fish: [{ photos: [{ url: 'x', batch: {} }] }], batches: [{ annotated_url: 'n' }] }), 'n');
   assert.equal(roundPhoto({ fish: [{ photos: [] }] }), null);
+});
+
+test('the page takes its colour from the status that is written on it', () => {
+  assert.deepEqual(['Normal', 'Count only', 'Watch', 'Needs action', 'Refer to technician'].map(moodOf), ['good', 'good', 'moderate', 'critical', 'critical']);
+  assert.equal(moodOf('Insufficient data'), null);
+  assert.equal(moodOf(undefined), null);
+
+  const batches = [{ fish_count: 11 }];
+  const open = (...statuses) => scanMood({ status: 'draft', batches }, statuses.map((status) => ({ status })));
+  assert.equal(open(), 'good', 'a counted batch');
+  assert.equal(open('Normal', 'Needs action', 'Watch'), 'critical', 'the worst fish wins');
+  assert.equal(open('Not screened'), 'good');
+  assert.equal(scanMood({ status: 'draft', batches: [{ fish_count: 0 }] }, []), null);
+  assert.equal(scanMood({ status: 'draft' }, []), null);
+
+  const saved = { status: 'completed', assessment: { health: { status: 'Watch' } } };
+  assert.equal(scanMood(saved, [{ status: 'Needs action' }]), 'moderate', 'a saved scan follows its result');
+  assert.equal(scanMood({ ...saved, batches }, []), 'good', 'a count-only scan');
 });

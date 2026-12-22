@@ -114,7 +114,7 @@ test('settings lists its sections and the Help pages back link returns to the li
     'App updates', 'Backup & restore', 'Help pages', 'Profile',
     'Results & accuracy', 'Detection cutoffs', 'Weight model',
   ];
-  await expect(index.getByRole('listitem')).toHaveCount(8);
+  await expect(index.getByRole('listitem')).toHaveCount(9);
   for (const label of linkLabels) await expect(index.getByRole('link', { name: label })).toBeVisible();
   const themeRow = index.getByRole('listitem').filter({ hasText: 'Light or dark screen' });
   await expect(themeRow).toBeVisible();

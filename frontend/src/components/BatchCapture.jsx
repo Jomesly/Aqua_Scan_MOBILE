@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react';
-import { ArrowLeftRight, Camera, Loader2, Maximize2, Minus, Plus, Trash2 } from 'lucide-react';
-import { Button, Disclosure, Notice } from './ui';
+import { ArrowLeftRight, Camera, Loader2, Maximize2, Minus, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Button, Disclosure, Notice, useToast } from './ui';
 import { ApiImage } from './ApiMedia';
 import { TilapiaBadge } from './Status';
 import { PhotoZoom } from './PhotoZoom';
-import { AnimatedNumber, ScanningOverlay, useConfirm, useObjectUrl } from './Motion';
+import { AnimatedNumber, PopNumber, ResultPop, ScanningOverlay, useConfirm, useObjectUrl } from './Motion';
 import { api } from '../lib/api';
 import { fishCamera } from '../lib/camera';
 import {
@@ -12,6 +12,7 @@ import {
 } from '../lib/batchPostProcess';
 import { batchTotal } from '../lib/batchTotals';
 import { countsSaved, saveCount } from '../lib/countSaver';
+import { playError, playScanSuccess, playShutter, playTap } from '../lib/soundFx';
 
 const INPUT_ID = 'batch-photo-input';
 
@@ -40,11 +41,15 @@ function useAdjust(roundId, batch, onRound, onAnnounce) {
   const [draft, setDraft] = useState(undefined);
   const [error, setError] = useState(null);
   const listening = useRef(false);
+  const latest = useRef(null);
+  const toast = useToast();
   const shown = draft === undefined ? batch : { ...batch, adjusted_count: draft };
   const adjust = async (count) => {
     const value = count === batch.fish_count ? null : count;
+    latest.current = value;
     setDraft(value);
     setError(null);
+    playTap();
     onAnnounce?.(`${count} tilapia`);
     const saved = saveCount(`${roundId}/${batch.id}`, value, (adjusted) => (
       api.patch(`/api/rounds/${roundId}/batches/${batch.id}`, { adjusted_count: adjusted })
@@ -53,9 +58,13 @@ function useAdjust(roundId, batch, onRound, onAnnounce) {
     listening.current = true;
     try {
       onRound(await saved);
+      // One capsule for a run of taps, and only once the number is stored. The page has announced it already.
+      const reset = latest.current === null;
+      toast(reset ? 'Reset to AI count' : `Count updated to ${latest.current}`, { key: 'count', quiet: true, icon: reset ? RotateCcw : null });
     } catch (ex) {
       const message = `The count was not saved. ${ex.message}`;
       setError(message);
+      playError();
       onAnnounce?.(message);
       // An earlier tap may have been saved: show what is stored.
       await api.get(`/api/rounds/${roundId}`).then(onRound, () => {});
@@ -80,7 +89,7 @@ function CountStepper({ batch, count, onAdjust, disabled }) {
         <button type="button" aria-label="One fish less" disabled={disabled || count <= 0} onClick={() => onAdjust(count - 1)}>
           <Minus size={22} aria-hidden="true" />
         </button>
-        <span className="stepper-count"><AnimatedNumber value={count} /></span>
+        <span className="stepper-count"><PopNumber value={count} /></span>
         <button type="button" aria-label="One fish more" disabled={disabled || count >= MAX_ADJUSTED_COUNT} onClick={() => onAdjust(count + 1)}>
           <Plus size={22} aria-hidden="true" />
         </button>
@@ -94,7 +103,7 @@ function CountStepper({ batch, count, onAdjust, disabled }) {
  * `onRound`, `onDelete` and `onSwitchToSingle` are optional: a completed round shows the same view read-only.
  */
 export function BatchResult({
-  round, batch, latest, highlight = false, onRound, onAnnounce, onDelete, deleting, onSwitchToSingle, switching,
+  round, batch, latest, highlight = false, pop = highlight, onRound, onAnnounce, onDelete, deleting, onSwitchToSingle, switching,
 }) {
   const [zoomFrom, setZoomFrom] = useState(null);
   const photoRef = useRef(null);
@@ -109,7 +118,7 @@ export function BatchResult({
   const fish = batchFish(round, batch.id);
   const notes = batchReasons(batch.reasons);
   return (
-    <div id={`batch-${batch.id}`} className={`batch-result ${highlight ? 'is-latest' : ''}`}>
+    <ResultPop when={pop} id={`batch-${batch.id}`} className={`batch-result ${highlight ? 'is-latest' : ''}`}>
       <div className="batch-head">
         <CountAnswer count={count} adjusted={adjustment !== null} className={`batch-answer ${latest ? 'lg' : ''}`} />
         {/* The line is always there while the count can change, so the buttons below stay under the thumb. */}
@@ -156,7 +165,7 @@ export function BatchResult({
           ) : null}
         </div>
       ) : null}
-    </div>
+    </ResultPop>
   );
 }
 
@@ -165,7 +174,7 @@ export function BatchResults({ round }) {
   const batches = [...(round.batches || [])].reverse();
   const adjusted = batches.some((b) => formatBatchAdjustment(b) !== null);
   return (
-    <section className="card batch-capture" aria-labelledby="batch-results-title">
+    <section className="card batch-capture" data-mood={batchTotal(round) > 0 ? 'good' : undefined} aria-labelledby="batch-results-title">
       <h2 id="batch-results-title">Batch photos</h2>
       {batches.length > 1 && <CountAnswer count={batchTotal(round)} adjusted={adjusted} className="batch-answer lg" />}
       {batches.length ? batches.map((b, i) => (
@@ -182,6 +191,7 @@ export function BatchResults({ round }) {
  */
 export default function BatchCapture({ round, onRound, onAnnounce }) {
   const confirm = useConfirm();
+  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
   const previewUrl = useObjectUrl(pending);
@@ -204,10 +214,17 @@ export default function BatchCapture({ round, onRound, onAnnounce }) {
       const r = await api.form(`/api/rounds/${round.id}/batch-photo`, fd);
       onRound(r.round);
       onAnnounce?.(r.batch.fish_count ? answerOf(r.batch) : (r.batch.reasons?.[0] || 'No fish found.'));
-      if (!r.batch.fish_count) setErr(r.batch.reasons?.join(' ') || 'No fish found in that photo.');
+      if (r.batch.fish_count) {
+        toast(answerOf(r.batch), { quiet: true });
+        playScanSuccess('batch');
+      } else {
+        setErr(r.batch.reasons?.join(' ') || 'No fish found in that photo.');
+        playError();
+      }
     } catch (ex) {
       setErr(ex.message);
       onAnnounce?.(`Batch photo failed. ${ex.message}`);
+      playError();
     } finally {
       setBusy(false);
       setPending(null);
@@ -217,6 +234,7 @@ export default function BatchCapture({ round, onRound, onAnnounce }) {
   const captureNative = async () => {
     if (busy) return;
     setErr(null);
+    playShutter();
     let file = null;
     try {
       file = await fishCamera.captureFishPhoto({ side: 'A', quality: 90, header: 'Batch photo' });
@@ -261,7 +279,7 @@ export default function BatchCapture({ round, onRound, onAnnounce }) {
         <Button className="primary batch-take" icon={Camera} busy={busy} onClick={captureNative}>{label}</Button>
       ) : (
         <label htmlFor={INPUT_ID} className={`btn primary batch-take ${busy ? 'is-busy' : ''}`} aria-disabled={busy || undefined}>
-          <input id={INPUT_ID} className="sr-only" type="file" accept="image/*" capture="environment" onChange={fromInput}
+          <input id={INPUT_ID} className="sr-only" type="file" accept="image/*" capture="environment" onClick={() => playShutter()} onChange={fromInput}
             disabled={busy} />
           {busy ? <Loader2 size={18} className="spin" aria-hidden="true" /> : <Camera size={18} aria-hidden="true" />}
           {label}

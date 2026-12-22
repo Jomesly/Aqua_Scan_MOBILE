@@ -5,7 +5,8 @@ import {
   BookOpen, Camera, CircleHelp, ClipboardCheck, Home, LogOut, Moon, Settings, Sun, UserRound, Waves,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
-import { ActionMenu, Loading } from './ui';
+import { playTap } from '../lib/soundFx';
+import { ActionMenu, Loading, useToast } from './ui';
 import { UpdateProvider } from './UpdatePrompt';
 import { PageTransition, SPRING_PILL, SPRING_PRESS } from './Motion';
 
@@ -45,13 +46,25 @@ function writeTheme(theme) {
 }
 const subscribeTheme = (fn) => { themeListeners.add(fn); return () => { themeListeners.delete(fn); }; };
 
-export function ThemeToggle() {
+/** `onSwitch(next)` runs after a switch. The signed-in app uses it to confirm; Landing and Login do not. */
+export function ThemeToggle({ onSwitch }) {
   const theme = useSyncExternalStore(subscribeTheme, readTheme, () => 'light');
   const next = theme === 'dark' ? 'light' : 'dark';
   return (
-    <button type="button" className="btn ghost icon" onClick={() => writeTheme(next)} aria-label={`Switch to ${next} theme`}>
+    <button type="button" className="btn ghost icon" onClick={() => { writeTheme(next); onSwitch?.(next); }} aria-label={`Switch to ${next} theme`}>
       {theme === 'dark' ? <Sun size={20} aria-hidden="true" /> : <Moon size={20} aria-hidden="true" />}
     </button>
+  );
+}
+
+/** The theme button with its confirmation, for use inside the signed-in app. */
+export function AppThemeToggle() {
+  const toast = useToast();
+  return (
+    <ThemeToggle onSwitch={(next) => {
+      playTap();
+      toast(next === 'dark' ? 'Dark screen on' : 'Light screen on', { key: 'setting', icon: next === 'dark' ? Moon : Sun });
+    }} />
   );
 }
 
@@ -129,6 +142,7 @@ function NavItems({ variant, path }) {
       to={to}
       end={end}
       aria-label={bottom ? label : undefined}
+      onClick={bottom ? () => playTap() : undefined}
       className={({ isActive }) => (isActiveFor(to, path, isActive) ? 'active' : '')}
     >
       {({ isActive }) => (
@@ -233,7 +247,7 @@ export default function Shell() {
             </div>
             <NavTitle path={path} />
             <div className="topbar-trailing">
-              <ThemeToggle />
+              <AppThemeToggle />
               <AccountMenu user={user} demo={demo} logout={logout} />
             </div>
           </header>

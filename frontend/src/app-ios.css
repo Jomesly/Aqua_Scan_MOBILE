@@ -43,6 +43,8 @@
   --shadow: none;
   --hairline: none;
   --inset: 16px;
+  /* Frosted glass, a web approximation of Apple's material: blur, a tint and a hairline of light on the top edge. */
+  --glass: saturate(1.9) blur(24px);
 }
 
 [data-theme='light'] .app-ios,
@@ -64,7 +66,13 @@
   --accent-soft: #f7ecd8;
   --focus: #00756b;
   --chart-line: #00756b;
-  --bar: rgba(247, 247, 250, 0.82);
+  --bar: rgba(247, 247, 250, 0.86);
+  --sheet: rgba(255, 255, 255, 0.86);
+  --specular: inset 0 0.5px 0 rgba(255, 255, 255, 0.65);
+  --mood-good: rgba(0, 117, 107, 0.10);
+  --mood-moderate: rgba(180, 115, 10, 0.10);
+  --mood-critical: rgba(180, 35, 24, 0.10);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='.33 .33 .33 0 0 .33 .33 .33 0 0 .33 .33 .33 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='.025'/%3E%3C/svg%3E");
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364646b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5M7 9l5-5 5 5'/%3E%3C/svg%3E");
   --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.18);
 }
@@ -89,7 +97,13 @@
   --accent-soft: #33270f;
   --focus: #40d0be;
   --chart-line: #40d0be;
-  --bar: rgba(22, 22, 24, 0.8);
+  --bar: rgba(22, 22, 24, 0.86);
+  --sheet: rgba(30, 30, 32, 0.86);
+  --specular: inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+  --mood-good: rgba(64, 208, 190, 0.14);
+  --mood-moderate: rgba(240, 185, 90, 0.13);
+  --mood-critical: rgba(255, 90, 82, 0.14);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='.33 .33 .33 0 0 .33 .33 .33 0 0 .33 .33 .33 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b4b4ba' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5M7 9l5-5 5 5'/%3E%3C/svg%3E");
   --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.6);
 }
@@ -111,13 +125,43 @@ body.app-ios {
 .app-ios .narrow { max-width: 680px; }
 .app-ios svg.lucide { stroke-width: 2; }
 
+/* ------------------------------------------------------------------ ambient wash and grain */
+/* Colour that a status lends to the page: a glow behind the title and a fainter one on the card with the answer.
+   It always repeats a status that is also written out. Gradients are already soft, so there is no blur filter to pay for. */
+.app-ios [data-mood='good'] { --mood: var(--mood-good); }
+.app-ios [data-mood='moderate'] { --mood: var(--mood-moderate); }
+.app-ios [data-mood='critical'] { --mood: var(--mood-critical); }
+.app-ios .page-transition { position: relative; }
+.app-ios .ambient-wash {
+  position: absolute; z-index: -1; top: calc(-1 * var(--topbar-h) - 12px); left: calc(-1 * var(--inset)); right: calc(-1 * var(--inset)); height: 420px;
+  pointer-events: none;
+  background:
+    radial-gradient(75% 62% at 22% 26%, var(--mood), transparent 100%),
+    radial-gradient(60% 50% at 88% 30%, var(--mood), transparent 100%);
+  /* It rises out of the page below the bar, so there is no seam where the bar ends. */
+  --fade-y: linear-gradient(transparent var(--topbar-h), #000 calc(var(--topbar-h) + 84px));
+  -webkit-mask-image: var(--fade-y); mask-image: var(--fade-y);
+}
+@media (min-width: 640px) {
+  /* Wider than the column of content: fade the sides too, or the glow reads as a box. */
+  .app-ios .ambient-wash {
+    --fade-x: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent);
+    -webkit-mask-image: var(--fade-y), var(--fade-x); mask-image: var(--fade-y), var(--fade-x);
+    -webkit-mask-composite: source-in; mask-composite: intersect;
+  }
+}
+.app-ios .card[data-mood] {
+  background: var(--grain), radial-gradient(110% 220px at 12% 0, var(--mood), transparent 100%), var(--surface);
+}
+
 /* ------------------------------------------------------------------ nav bar and tab bar */
 .app-ios .topbar {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   background: color-mix(in srgb, var(--bg) 84%, transparent);
-  backdrop-filter: saturate(1.8) blur(20px);
-  -webkit-backdrop-filter: saturate(1.8) blur(20px);
+  backdrop-filter: var(--glass);
+  -webkit-backdrop-filter: var(--glass);
+  box-shadow: var(--specular);
   border-bottom: 0;
   padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
 }
@@ -154,9 +198,9 @@ body.app-ios {
     left: 0; right: 0; bottom: 0;
     height: calc(var(--bottomnav-h) + env(safe-area-inset-bottom));
     padding: 4px max(4px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(4px, env(safe-area-inset-left));
-    border: 0; border-top: 0.5px solid var(--border-strong); border-radius: 0; box-shadow: none;
+    border: 0; border-top: 0.5px solid var(--border-strong); border-radius: 0; box-shadow: var(--specular);
     background: var(--bar);
-    backdrop-filter: saturate(1.8) blur(20px); -webkit-backdrop-filter: saturate(1.8) blur(20px);
+    backdrop-filter: var(--glass); -webkit-backdrop-filter: var(--glass);
   }
   .app-ios .main { padding-bottom: calc(var(--bottomnav-h) + env(safe-area-inset-bottom) + 16px); }
   .app-ios .content { padding: 4px var(--inset) 24px; gap: 20px; }
@@ -230,8 +274,9 @@ body.app-ios {
 .app-ios :is(.row-link, .settings-row) small { display: block; margin: 0; font-size: var(--fs-sub); line-height: 1.35; color: var(--text-muted); }
 .app-ios :is(.row-link, .settings-row) > svg:first-child { flex: none; color: var(--primary); }
 .app-ios .settings-row .btn { flex: none; }
+.app-ios .settings-row > .toggle { flex: 1; min-width: 0; min-height: 44px; }
 .app-ios .settings-row > svg:first-child { width: 22px; height: 22px; }
-.app-ios :is(a.row-link, a.settings-row, .pond-item, .row-button):is(:hover, :active) { background: var(--surface-2); }
+.app-ios :is(a.row-link, a.settings-row, .pond-item, .row-button):active { background: var(--surface-2); }
 .app-ios :is(a.row-link, a.settings-row, .pond-item, .row-button, .fish-row > summary) { transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast); }
 .app-ios :is(a.row-link, a.settings-row, .pond-item, .row-button, .fish-row > summary):active { transform: scale(0.99); }
 .app-ios :is(.row-link, .settings-row, .pond-item, .row-button, .fish-row > summary):focus-visible { outline-offset: -3px; border-radius: var(--radius); }
@@ -290,6 +335,27 @@ body.app-ios {
 .app-ios .btn.cta, .app-ios .batch-take { width: 100%; min-height: 54px; }
 .app-ios .btn:disabled { opacity: 1; background: var(--surface-3); color: var(--text-subtle); }
 @media (min-width: 640px) { .app-ios .btn.cta, .app-ios .batch-take { width: auto; justify-self: start; padding-inline: 32px; } }
+
+/* Pointer feedback. `translate` and `scale` are separate properties, so they never fight the press spring's transform. */
+@media (hover: hover) {
+  .app-ios :is(a.row-link, a.settings-row, .pond-item, .row-button, .fish-row > summary):hover { background: var(--surface-2); }
+  .app-ios .row-chev { transition: translate var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out); }
+  .app-ios :is(a.row-link, a.settings-row, .pond-item):hover .row-chev { translate: 2px 0; }
+
+  .app-ios .btn:not(.ghost, .icon, .switch-pill) { transition: background-color var(--dur-fast), translate var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+  .app-ios .btn:not(.ghost, .icon, .switch-pill)::after {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+    box-shadow: 0 6px 20px -4px color-mix(in srgb, var(--glow, var(--primary)) 42%, transparent);
+    transition: opacity var(--dur-fast);
+  }
+  .app-ios .btn:is(.danger, .danger-solid) { --glow: var(--critical); }
+  .app-ios .btn:not(.ghost, .icon, .switch-pill, :disabled, .is-busy):hover { translate: 0 -1px; }
+  .app-ios .btn:not(.ghost, .icon, .switch-pill, :disabled, .is-busy):hover::after { opacity: 1; }
+  .app-ios .btn:not(.ghost, .icon, .switch-pill):active { translate: none; }
+
+  .app-ios :is(.batch-photo, .photo-drop img) { transition: scale 260ms var(--ease-out); }
+  .app-ios :is(.batch-photo-btn:hover .batch-photo, .photo-drop:hover img) { scale: 1.015; }
+}
 
 /* The one main action of a page rests above the tab bar, in reach of the thumb. */
 @media (max-width: 1023.98px) {
@@ -415,6 +481,19 @@ body.app-ios {
 .app-ios .capture-hero.is-first { padding: 0; background: none; }
 .app-ios .capture-hero.is-first .capture-guide { margin: 0; padding: 0 var(--inset); border-radius: var(--radius); background: var(--surface); }
 .app-ios .capture-guide { margin-block: -8px; }
+/* The guide sits in viewfinder corners: a rounded frame, masked down to its four corners. */
+.app-ios .finder { position: relative; border-radius: var(--radius); }
+.app-ios .capture-hero.is-first .finder .capture-guide { padding: 8px 20px; background: var(--grain), var(--surface); }
+.app-ios .finder-corners { position: absolute; inset: 6px; pointer-events: none; }
+.app-ios .finder-corners::before, .app-ios .finder-corners::after { content: ''; position: absolute; inset: 0; border: 2.5px solid var(--primary); border-radius: 11px; }
+.app-ios .finder-corners::before {
+  --c: linear-gradient(#000 0 0) no-repeat;
+  -webkit-mask: var(--c) 0 0 / 20px 20px, var(--c) 100% 0 / 20px 20px, var(--c) 0 100% / 20px 20px, var(--c) 100% 100% / 20px 20px;
+  mask: var(--c) 0 0 / 20px 20px, var(--c) 100% 0 / 20px 20px, var(--c) 0 100% / 20px 20px, var(--c) 100% 100% / 20px 20px;
+}
+.app-ios .finder-corners::after { opacity: 0; }
+.app-ios .capture-hero:has(.batch-take:is(:hover, :focus-visible, :focus-within)) .finder-corners::after { animation: finder-pulse 700ms var(--ease-out) 1; }
+@keyframes finder-pulse { from { opacity: 0.55; transform: none; } to { opacity: 0; transform: scale(1.025, 1.09); } }
 .app-ios .scan-overlay { aspect-ratio: 4 / 3; max-height: 320px; border-radius: var(--radius-sm); }
 .app-ios .auto-detected { font-weight: 400; color: var(--text-muted); }
 .app-ios .is-latest { outline: 0; }
@@ -448,6 +527,7 @@ body.app-ios {
 
 .app-ios .batch-result { gap: 12px; }
 .app-ios .batch-photo, .app-ios .batch-photo-btn { border-radius: var(--radius-sm); box-shadow: none; }
+.app-ios .batch-photo-btn { overflow: hidden; }
 .app-ios .batch-photo-hint { font-size: var(--fs-foot); }
 .app-ios .batch-answer { font-size: var(--fs-title-3); }
 .app-ios .batch-answer.lg { font-size: var(--fs-title); }
@@ -468,6 +548,7 @@ body.app-ios {
 .app-ios .stepper button:disabled { color: var(--text-subtle); opacity: 0.5; cursor: default; }
 .app-ios .stepper button:focus-visible { outline: 3px solid var(--focus); outline-offset: -2px; }
 .app-ios .stepper-count { min-width: 44px; text-align: center; font-size: var(--fs-title-3); font-weight: 600; font-variant-numeric: tabular-nums; }
+.app-ios .pop-num { display: inline-block; }
 .app-ios .count-answer { font-size: inherit; }
 .app-ios .batch-fish { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
 .app-ios .batch-fish li { min-height: 40px; padding: 0; border-radius: 0; background: none; justify-content: space-between; }
@@ -475,9 +556,9 @@ body.app-ios {
 .app-ios .batch-num { font-weight: 400; }
 
 /* Action bar. While scanning on a phone it takes the tab bar's place. */
-.app-ios .sticky-actions { border: 0; border-radius: 999px; padding: 6px; background: var(--bar); box-shadow: var(--shadow-lg); }
+.app-ios .sticky-actions { border: 0; border-radius: 999px; padding: 6px; background: var(--bar); box-shadow: var(--specular), var(--shadow-lg); backdrop-filter: var(--glass); -webkit-backdrop-filter: var(--glass); }
 .app-ios .sticky-actions.is-resting { position: static; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
-.app-ios .capture-bar.is-idle { background: none; box-shadow: none; padding: 0; }
+.app-ios .capture-bar.is-idle { background: none; box-shadow: none; padding: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .app-ios .capture-bar .finish-btn { min-height: 52px; }
 .app-ios .capture-bar .count { background: none; padding: 0; color: inherit; font-size: inherit; font-weight: 400; }
 @media (max-width: 1023.98px) {
@@ -491,11 +572,10 @@ body.app-ios {
   .app-ios .capture-hero.is-first { flex: 1; display: flex; flex-direction: column; }
   .app-ios .capture-hero.is-first .batch-take { margin-top: auto; }
   .app-ios.is-scanning .capture-bar {
-    bottom: 0; margin: auto calc(-1 * var(--inset)) 0; border-radius: 0; box-shadow: none; border-top: 0.5px solid var(--border-strong);
+    bottom: 0; margin: auto calc(-1 * var(--inset)) 0; border-radius: 0; box-shadow: var(--specular); border-top: 0.5px solid var(--border-strong);
     padding: 8px var(--inset) calc(8px + env(safe-area-inset-bottom));
-    backdrop-filter: saturate(1.8) blur(20px); -webkit-backdrop-filter: saturate(1.8) blur(20px);
   }
-  .app-ios.is-scanning .capture-bar.is-idle { border-top: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .app-ios.is-scanning .capture-bar.is-idle { border-top: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 
 /* ------------------------------------------------------------------ results and pond */
@@ -569,20 +649,20 @@ body.app-ios {
 .app-ios .account-demo svg { display: none; }
 @media (max-width: 639.98px) { .app-ios .account-menu .action-menu-pop { right: 8px; width: min(320px, calc(100vw - 32px)); padding: 4px 0; border-radius: var(--radius); } }
 
-.app-ios .sheet-backdrop { background: rgba(0, 0, 0, 0.36); backdrop-filter: blur(12px) saturate(1.2); -webkit-backdrop-filter: blur(12px) saturate(1.2); }
+.app-ios .sheet-backdrop { background: rgba(0, 0, 0, 0.36); backdrop-filter: none; -webkit-backdrop-filter: none; } /* the sheet itself is the glass */
 .app-ios .sheet-grabber { width: 36px; height: 5px; }
 @media (max-width: 639.98px) { .app-ios .sheet-panel { touch-action: none; } }
-.app-ios .sheet-panel { gap: 8px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; box-shadow: none; }
-.app-ios .sheet-panel.is-danger { border-top: 0; box-shadow: none; }
+.app-ios .sheet-panel { gap: 8px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--grain), var(--sheet); box-shadow: var(--specular); backdrop-filter: var(--glass); -webkit-backdrop-filter: var(--glass); }
+.app-ios .sheet-panel.is-danger { border-top: 0; }
 .app-ios .sheet-title { font-size: var(--fs-title-3); }
 .app-ios .sheet-message { font-size: var(--fs-body); line-height: 1.4; }
 .app-ios .sheet-actions { grid-template-columns: 1fr; margin-top: 12px; }
 .app-ios .sheet-actions .btn { min-height: 52px; font-size: var(--fs-body); }
 .app-ios .sheet-actions .sheet-cancel { order: 0; }
-@media (min-width: 640px) { .app-ios .sheet-panel { border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); } }
+@media (min-width: 640px) { .app-ios .sheet-panel { border-radius: var(--radius-lg); box-shadow: var(--specular), var(--shadow-lg); } }
 
 /* Photo at full screen. Always on black, in both themes, so the fish stand out. */
-.zoom-root { --zoom-bg: #000000; --zoom-text: #ffffff; --zoom-fill: rgba(72, 72, 76, 0.92); position: fixed; inset: 0; z-index: 210; display: grid; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
+.zoom-root { --zoom-bg: #000000; --zoom-text: #ffffff; --zoom-fill: rgba(72, 72, 76, 0.8); position: fixed; inset: 0; z-index: 210; display: grid; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
 .zoom-scrim { position: absolute; inset: 0; background: var(--zoom-bg); }
 .zoom-stage { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; padding-top: env(safe-area-inset-top); }
 .zoom-frame { max-width: 100%; }
@@ -592,18 +672,41 @@ body.app-ios {
 .zoom-bar { position: relative; z-index: 1; display: flex; justify-content: center; gap: 12px; padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); }
 .zoom-btn {
   display: grid; place-items: center; min-width: 160px; height: 54px; padding: 0 28px; border: 0; border-radius: 999px;
-  background: var(--zoom-fill); color: var(--zoom-text); font: inherit; font-size: 1.0625rem; font-weight: 600; cursor: pointer;
+  background: var(--zoom-fill); backdrop-filter: saturate(1.9) blur(24px); -webkit-backdrop-filter: saturate(1.9) blur(24px); box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.28);
+  color: var(--zoom-text); font: inherit; font-size: 1.0625rem; font-weight: 600; cursor: pointer;
 }
 .zoom-btn.is-icon { min-width: 54px; padding: 0; }
 .zoom-btn:focus-visible { outline: 3px solid var(--zoom-text); outline-offset: 2px; }
 
-.app-ios .toast { border-radius: 999px; font-size: var(--fs-sub); }
+/* Notifications: one glass capsule over the nav bar, clear of the thumb controls at the bottom. */
+.app-ios .toast-host { top: calc(env(safe-area-inset-top) + 4px); bottom: auto; justify-items: center; width: min(calc(100vw - 32px), 420px); pointer-events: none; }
+.app-ios .toast {
+  grid-area: 1 / 1; max-width: 100%; min-height: 44px; padding: 10px 18px 10px 14px; border-radius: 999px;
+  background: var(--sheet); color: var(--text); font-size: var(--fs-sub); line-height: 1.3; cursor: pointer; pointer-events: auto; animation: none;
+  box-shadow: var(--specular), 0 0 0 0.5px color-mix(in srgb, var(--text) 14%, transparent), 0 8px 28px rgba(0, 0, 0, 0.16);
+  backdrop-filter: var(--glass); -webkit-backdrop-filter: var(--glass);
+}
+.app-ios .toast > span { min-width: 0; overflow-wrap: anywhere; }
+.app-ios .toast svg { flex: none; color: var(--good); }
+.app-ios .toast.is-info svg { color: var(--primary); }
+.app-ios .toast.is-warn svg { color: var(--moderate); }
+.app-ios .toast.is-alert svg { color: var(--critical); }
+
+/* A tick that draws itself: each stroke grows from its own start. */
+.drawn-check-short { transform-origin: 5px 12.5px; animation: draw-stroke 110ms 120ms ease-in both; }
+.drawn-check-long { transform-origin: 9.75px 17.25px; animation: draw-stroke 200ms 230ms var(--ease-out) both; }
+@keyframes draw-stroke { from { transform: scale(0); } to { transform: scale(1); } }
+.app-ios .head-check { margin-left: 10px; vertical-align: -0.12em; color: var(--good); }
 .app-ios .update-dialog { border: 0; border-radius: var(--radius-lg); }
 
 @media (prefers-reduced-motion: reduce) {
+  .drawn-check-short, .drawn-check-long, .app-ios .finder-corners::after { animation: none !important; }
+  .app-ios :is(.row-chev, .btn, .btn::after, .batch-photo, .photo-drop img) { transition: none !important; }
   .app-ios .topbar-title, .app-ios .topbar::after, .app-ios .fish-row > summary .row-chev { transition: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .app-ios { --bar: var(--surface) !important; }
+  .app-ios { --bar: var(--surface) !important; --sheet: var(--surface) !important; --glass: none !important; }
+  .app-ios .topbar { background: var(--bg); }
+  .zoom-btn { background: #48484c; backdrop-filter: none; -webkit-backdrop-filter: none; }
   .app-ios .sheet-backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(0, 0, 0, 0.6); }
 }

@@ -6,9 +6,9 @@ import {
   Ruler, Scale, ShieldCheck, Trash2, TriangleAlert,
 } from 'lucide-react';
 import {
-  ActionMenu, BackLink, Button, Card, Disclosure, LoadError, Loading, ResponsiveList, useIsNarrow, useToast,
+  ActionMenu, BackLink, Button, Card, Disclosure, DrawnCheck, LoadError, Loading, ResponsiveList, useIsNarrow, useToast,
 } from '../components/ui';
-import { useConfirm } from '../components/Motion';
+import { AmbientWash, useConfirm } from '../components/Motion';
 import { ApiImage, ApiLink } from '../components/ApiMedia';
 import { ClassBadge, DemoTag, HealthBadge, plainHealth } from '../components/Status';
 import { RoundAssessment } from '../components/Assessment';
@@ -21,7 +21,9 @@ import { slideBelow, toggleDetails } from '../lib/slide';
 import { api, useResource } from '../lib/api';
 import { fishCamera } from '../lib/camera';
 import { fmtDate, fmtNum, SIGNS_LABEL } from '../lib/format';
-import { HEALTH_LABELS, NEEDS_ACTION, normalizeHealth } from '../lib/labels';
+import { HEALTH_LABELS, NEEDS_ACTION, VERDICT_TITLES, normalizeHealth } from '../lib/labels';
+import { moodOf, scanMood } from '../lib/pondStatus';
+import { playComplete, playError, playScanSuccess, playShutter } from '../lib/soundFx';
 
 /** One photo of a fish. `slim`: side B of an automatic scan, a quiet row until it has a photo. */
 function PhotoSlot({ fish, side, onDone, onBusyChange, onAnnounce, disabled, slim = false, plain = false }) {
@@ -47,9 +49,12 @@ function PhotoSlot({ fish, side, onDone, onBusyChange, onAnnounce, disabled, sli
       else if (ph?.top) onAnnounce?.(`Fish ${fish.code} side ${side} screened: ${ph.top.cls} ${Math.round(ph.top.conf * 100)}%.`);
       else onAnnounce?.(`Fish ${fish.code} side ${side} screened.`);
       onDone(r);
+      if (ph?.ok && ph.top) playScanSuccess(ph.top.cls === 'Healthy' ? 'good' : 'alert');
+      else playError();
     } catch (ex) {
       setErr(ex.message);
       onAnnounce?.(`Fish ${fish.code} side ${side}: upload failed. ${ex.message}`);
+      playError();
     } finally {
       setBusy(false);
       onBusyChange?.(false);
@@ -66,6 +71,7 @@ function PhotoSlot({ fish, side, onDone, onBusyChange, onAnnounce, disabled, sli
     if (busy || capturing || disabled) return;
     setCapturing(true);
     setErr(null);
+    playShutter();
     let file = null;
     try {
       file = await fishCamera.captureFishPhoto({ side, quality: 90 });
@@ -97,7 +103,7 @@ function PhotoSlot({ fish, side, onDone, onBusyChange, onAnnounce, disabled, sli
         </button>
       ) : (
         <label htmlFor={id} className="photo-drop">
-          <input id={id} type="file" accept="image/*" capture="environment" onChange={uploadFromInput} disabled={busy || disabled} />
+          <input id={id} type="file" accept="image/*" capture="environment" onClick={() => playShutter()} onChange={uploadFromInput} disabled={busy || disabled} />
           {previewBody}
         </label>
       )}
@@ -162,15 +168,15 @@ function Measure({ fish }) {
 
 const VERDICTS = {
   Healthy: {
-    title: 'Healthy tilapia', tone: 'good', Icon: ShieldCheck,
+    title: VERDICT_TITLES.Healthy, tone: 'good', Icon: ShieldCheck,
     guide: 'No skin problems were seen. Keep up your usual pond care.',
   },
   'Skin erosion': {
-    title: 'Skin erosion found', tone: 'critical', Icon: Eraser,
+    title: VERDICT_TITLES['Skin erosion'], tone: 'critical', Icon: Eraser,
     guide: 'Look closely at this fish and its pond mates, and ask a fish health officer if more fish show it.',
   },
   'Red sores': {
-    title: 'Red sores found', tone: 'critical', Icon: Droplet,
+    title: VERDICT_TITLES['Red sores'], tone: 'critical', Icon: Droplet,
     guide: 'Separate this fish if you can, check the water, and ask a fish health officer for advice.',
   },
 };
@@ -215,7 +221,7 @@ function FishCapture({
       onBusyChange={(b) => setSideBusy(side, b)} onAnnounce={onAnnounce} disabled={switchingToBatch} />
   );
   return (
-    <Card id={`fish-${fish.id}`} className={`fish-card ${plain ? 'is-plain' : ''} ${highlight ? 'is-latest' : ''}`} title={`Fish ${fish.code}`}
+    <Card id={`fish-${fish.id}`} mood={plain && highlight ? moodOf(fish.status) : null} className={`fish-card ${plain ? 'is-plain' : ''} ${highlight ? 'is-latest' : ''}`} title={`Fish ${fish.code}`}
       actions={<ActionMenu label={`More for fish ${fish.code}`} items={[{ label: 'Remove fish', icon: Trash2, danger: true, onClick: onDelete }]} />}>
       <div className="photo-pair">
         {slot('A')}
@@ -268,7 +274,7 @@ function FishCapture({
   );
 }
 
-function Capture({ round, reload, setRound }) {
+function Capture({ round, reload, setRound, onSaved }) {
   const navigate = useNavigate();
   const toast = useToast();
   const confirm = useConfirm();
@@ -323,7 +329,16 @@ function Capture({ round, reload, setRound }) {
     setBusy('done');
     try {
       await api.post(`/api/rounds/${round.id}/complete`);
-      toast('Scan saved');
+    } catch (ex) {
+      toast(`Not saved. ${ex.message}`, { tone: 'alert' });
+      playError();
+      setBusy(null);
+      return;
+    }
+    toast('Scan saved');
+    playComplete();
+    onSaved();
+    try {
       await reload();
       window.scrollTo({ top: 0 }); // the result starts at the top
     } finally { setBusy(null); }
@@ -433,6 +448,9 @@ function TechAssessment({ round, onSaved }) {
       await api.post(`/api/rounds/${round.id}/assessment`, v);
       toast('Pond check saved');
       onSaved();
+    } catch (ex) {
+      toast(`Not saved. ${ex.message}`, { tone: 'alert' });
+      playError();
     } finally { setBusy(false); }
   };
   return (
@@ -608,6 +626,7 @@ export default function Round() {
   const { roundId } = useParams();
   const { data, error, loading, reload } = useResource(`/api/rounds/${roundId}`, { deps: [roundId] });
   const [local, setLocal] = useState(null);
+  const [justSaved, setJustSaved] = useState(false);
   const asked = useRef(0);
   if (loading && !data) return <Loading />;
   if (error && !data) return <LoadError error={error} onRetry={reload} />;
@@ -622,7 +641,8 @@ export default function Round() {
   };
   const editing = round.status === 'draft';
 
-  const singleCount = round.fish.filter((f) => !isBatchFish(f, round.capture_mode)).length;
+  const singles = round.fish.filter((f) => !isBatchFish(f, round.capture_mode));
+  const singleCount = singles.length;
   const batchCount = batchTotal(round);
   const hasBatchFish = round.fish.length > singleCount;
   let countSummary;
@@ -638,13 +658,14 @@ export default function Round() {
 
   return (
     <div className="stack">
+      <AmbientWash mood={scanMood(round, singles)} />
       <BackLink to={`/ponds/${round.pond_id}`}>{round.pond_name}</BackLink>
       <div className="page-head is-detail">
-        <h1>{editing ? 'New scan' : 'Scan result'}</h1>
+        <h1>{editing ? 'New scan' : 'Scan result'}{!editing && justSaved && <DrawnCheck size={26} className="head-check" />}</h1>
         <p>{round.pond_name}, {fmtDate(round.sampled_at)}{round.source === 'demo' && <DemoTag />}</p>
       </div>
       {editing
-        ? <Capture round={round} reload={doReload} setRound={setRound} />
+        ? <Capture round={round} reload={doReload} setRound={setRound} onSaved={() => setJustSaved(true)} />
         : <Results round={round} reload={doReload} />}
       {!editing && (
         <dl className="kv group round-facts">
@@ -655,7 +676,8 @@ export default function Round() {
         </dl>
       )}
       {!editing && (
-        <ApiLink className="btn cta" href={`/api/export/fish.csv?round_id=${round.id}`} download={`tilapiers-round-${round.id}.csv`}>
+        <ApiLink className="btn cta" href={`/api/export/fish.csv?round_id=${round.id}`} download={`tilapiers-round-${round.id}.csv`}
+          doneMessage="Scan exported">
           <Download size={20} aria-hidden="true" />Export this scan (CSV)
         </ApiLink>
       )}

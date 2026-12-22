@@ -3,6 +3,7 @@ import { HealthBadge, ProvisionalTag, ReadinessBadge, healthTone } from './Statu
 import { Disclosure } from './ui';
 import { fmtNum, fmtPct } from '../lib/format';
 import { NEEDS_ACTION } from '../lib/labels';
+import { moodOf } from '../lib/pondStatus';
 
 // The API writes comparisons as ASCII; show the proper math signs.
 const mathSigns = (s) => (typeof s === 'string' ? s.replace(/>=/g, '≥').replace(/<=/g, '≤') : s);
@@ -53,7 +54,7 @@ export function RoundAssessment({ a, live }) {
   const provisional = !a.thresholds_confirmed || a.weight_model?.provisional;
   return (
     <div className="stack">
-      <section className="card answer" aria-label={live ? 'Live round status' : 'Round result'}>
+      <section className="card answer" data-mood={(!live && moodOf(a.health.status)) || undefined} aria-label={live ? 'Live round status' : 'Round result'}>
         {live && <p className="subtle answer-note">Live preview: updates as photos are processed, saved when you finish the scan.</p>}
         <HealthBadge value={a.health.status} size="lg" />
         <p className="answer-line">{healthLine(s, screenTotal)}</p>

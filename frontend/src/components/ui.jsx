@@ -4,13 +4,15 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Info, Loader2, MoreHorizontal, TriangleAlert } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Info, Loader2, MoreHorizontal, OctagonAlert, TriangleAlert } from 'lucide-react';
 import { toggleDetails } from '../lib/slide.js';
+import { playTap } from '../lib/soundFx.js';
 
-export function Card({ title, hint, icon: Icon, actions, children, className = '', flush = false, as: As = 'section', id }) {
+/** `mood` ('good', 'moderate' or 'critical') tints the card's top edge: only for the card that carries the answer. */
+export function Card({ title, hint, icon: Icon, actions, children, className = '', flush = false, as: As = 'section', id, mood }) {
   return (
-    <As id={id} className={`card ${flush ? 'flush' : ''} ${className}`}>
+    <As id={id} data-mood={mood || undefined} className={`card ${flush ? 'flush' : ''} ${className}`}>
       {(title || actions) && (
         <div className={`card-head ${flush ? 'card-pad' : ''}`} style={flush ? { marginBottom: 0 } : undefined}>
           <div>
@@ -154,7 +156,7 @@ export function Segmented({ name, value, onChange, options, label }) {
         const o = typeof opt === 'string' ? { value: opt, label: opt } : opt;
         return (
           <label key={o.value}>
-            <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} />
+            <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => { onChange(o.value); playTap(); }} />
             {value === o.value && (
               <motion.i className="segmented-pill" layoutId={pill} transition={PILL_SPRING} style={{ borderRadius: 11 }} aria-hidden="true" />
             )}
@@ -173,7 +175,9 @@ export function Toggle({ checked, onChange, children }) {
     <label className="toggle">
       <span className="toggle-text">{children}</span>
       <span className="switch">
-        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+        <input type="checkbox" checked={checked} 
+          // The tick comes second, so switching sounds on is heard and switching them off is not.
+          onChange={(e) => { onChange(e.target.checked); playTap(); }} />
         <i className="switch-track" aria-hidden="true">
           <motion.i className="switch-on" initial={false} animate={{ opacity: checked ? 1 : 0 }} transition={{ duration: 0.16 }} />
           <motion.i className="switch-knob" initial={false} animate={{ x: checked ? 20 : 0 }} transition={PRESS_SPRING} />
@@ -183,24 +187,55 @@ export function Toggle({ checked, onChange, children }) {
   );
 }
 
+/** A tick that draws itself once: two strokes growing from their own start, so only `transform` moves. */
+export function DrawnCheck({ size = 20, className = '' }) {
+  return (
+    <svg className={`drawn-check ${className}`} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2.75" strokeLinecap="round" aria-hidden="true">
+      <path className="drawn-check-short" d="M5 12.5l4.75 4.75" vectorEffect="non-scaling-stroke" />
+      <path className="drawn-check-long" d="M9.75 17.25L19.5 7.5" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
 const ToastCtx = createContext(() => {});
+const TOAST_SPRING = { type: 'spring', stiffness: 440, damping: 30 };
+const TOAST_ICONS = { good: null, info: Info, warn: TriangleAlert, alert: OctagonAlert }; // good draws its own tick
+
+/**
+ * `const toast = useToast(); toast('Pond saved')`. One capsule at a time: the newest message replaces the last.
+ * Options: `tone` ('good', 'info', 'warn', 'alert'), `icon`, `key` (the same key updates the capsule in place, for quick
+ * repeated taps) and `quiet` (the page already announces this to screen readers).
+ */
 
 export function ToastProvider({ children }) {
-  const [toasts, setToasts] = useState([]);
-  const push = useCallback((message) => {
-    const id = Math.random().toString(36).slice(2);
-    setToasts((t) => [...t, { id, message }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200);
+  const [toast, setToast] = useState(null);
+  const timer = useRef(null);
+  const count = useRef(0);
+  const push = useCallback((message, { tone = 'good', icon = null, key = null, quiet = false } = {}) => {
+    count.current += 1;
+    const id = count.current;
+    setToast((shown) => ({ id: key && shown?.key === key ? shown.id : id, message, tone, icon, key, quiet }));
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setToast(null), tone === 'alert' ? 4600 : 3200);
   }, []);
+  const dismiss = () => { clearTimeout(timer.current); setToast(null); };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const Icon = toast ? toast.icon || TOAST_ICONS[toast.tone] : null;
   return (
     <ToastCtx.Provider value={push}>
       {children}
       <div className="toast-host" role="status" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className="toast">
-            <CheckCircle2 size={18} aria-hidden="true" /> {t.message}
-          </div>
-        ))}
+        <AnimatePresence>
+          {toast && (
+            <motion.div key={toast.id} className={`toast is-${toast.tone}`} onClick={dismiss} aria-hidden={toast.quiet || undefined}
+              initial={{ opacity: 0, y: -20, scale: 0.92 }} animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -14, scale: 0.96, transition: { duration: 0.16, ease: 'easeIn' } }} transition={TOAST_SPRING}>
+              {Icon ? <Icon size={20} aria-hidden="true" /> : <DrawnCheck size={20} />}
+              <span>{toast.message}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </ToastCtx.Provider>
   );

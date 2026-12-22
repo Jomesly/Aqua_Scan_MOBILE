@@ -4,6 +4,7 @@ import { Archive, ArchiveRestore, Pencil, Plus, Save, Waves } from 'lucide-react
 import { ActionMenu, Button, Card, Empty, Field, LoadError, Loading, Notice, ResponsiveList, useToast } from '../components/ui';
 import { DemoTag } from '../components/Status';
 import { api, useResource } from '../lib/api';
+import { playError } from '../lib/soundFx';
 import { fmtDate } from '../lib/format';
 
 export const EMPTY_POND = { name: '', location: '', setup: 'Earthen pond', stocked_at: '', stocked_count: '' };
@@ -57,6 +58,7 @@ export default function Ponds() {
       return r;
     } catch (e) {
       setActError(e.message);
+      playError();
       return undefined;
     } finally {
       setBusy(null);

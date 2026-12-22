@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { Camera, Loader2 } from 'lucide-react';
-import { Button, Card, Notice } from './ui';
+import { Button, Card, Notice, useToast } from './ui';
 import { BatchResult } from './BatchCapture';
-import { ScanningOverlay, useConfirm, useObjectUrl } from './Motion';
+import { ResultPop, ScanningOverlay, useConfirm, useObjectUrl } from './Motion';
 import { api } from '../lib/api';
 import { fishCamera } from '../lib/camera';
 import { effectiveBatchCount, formatBatchAnswer } from '../lib/batchPostProcess';
 import { countsSaved } from '../lib/countSaver';
+import { VERDICT_TITLES } from '../lib/labels';
+import { playError, playScanSuccess, playShutter } from '../lib/soundFx';
 
 const INPUT_ID = 'auto-photo-input';
 
@@ -32,6 +34,7 @@ export default function AutoCapture({
   renderSingleFish,
 }) {
   const confirm = useConfirm();
+  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
   const [deletingBatchId, setDeletingBatchId] = useState(null);
@@ -42,6 +45,25 @@ export default function AutoCapture({
   const previewUrl = useObjectUrl(pending);
   const useNativeCamera = fishCamera.isAvailable();
   const batches = [...(round.batches || [])].reverse();
+
+  // The capsule and the chime for a finished check. Screen readers hear the page's own announcement instead.
+  const tell = ({ batch, fish }) => {
+    if (batch) {
+      if (!batch.fish_count) { playError(); return; } // the notice on the page says why
+      toast(formatBatchAnswer(batch), { quiet: true });
+      playScanSuccess('batch');
+      return;
+    }
+    const title = VERDICT_TITLES[fish?.cls];
+    const good = fish?.cls === 'Healthy';
+    if (title) {
+      toast(title, { tone: good ? 'good' : 'alert', quiet: true });
+      playScanSuccess(good ? 'good' : 'alert');
+    } else if (fish?.photos?.some((p) => p.side === 'A' && !p.ok)) {
+      toast('Take that photo again', { tone: 'warn', quiet: true });
+      playError();
+    }
+  };
 
   const upload = async (file) => {
     if (!file) return;
@@ -55,6 +77,7 @@ export default function AutoCapture({
     try {
       const r = await api.form(`/api/rounds/${round.id}/auto-photo`, fd);
       onRound(r.round);
+      tell(r.mode === 'batch' ? { batch: r.batch || {} } : { fish: r.fish });
       if (r.mode === 'batch') {
         const msg = r.batch?.fish_count
           ? `Detected batch photo: ${formatBatchAnswer(r.batch)}`
@@ -78,6 +101,7 @@ export default function AutoCapture({
     } catch (ex) {
       setErr(ex.message);
       onAnnounce?.(`Photo check failed. ${ex.message}`);
+      playError();
     } finally {
       setBusy(false);
       setPending(null);
@@ -87,6 +111,7 @@ export default function AutoCapture({
   const captureNative = async () => {
     if (busy) return;
     setErr(null);
+    playShutter();
     let file = null;
     try {
       file = await fishCamera.captureFishPhoto({ side: 'A', quality: 90, header: 'Take photo' });
@@ -135,9 +160,11 @@ export default function AutoCapture({
       setDetectedMsg(msg);
       onAnnounce?.(msg);
       if (r.fish?.id) setLatestKey(`fish-${r.fish.id}`);
+      tell({ fish: r.fish });
     } catch (ex) {
       setErr(ex.message);
       onAnnounce?.(`Could not switch to single fish. ${ex.message}`);
+      playError();
     } finally {
       setSwitchingId(null);
     }
@@ -163,9 +190,11 @@ export default function AutoCapture({
       setDetectedMsg(msg);
       onAnnounce?.(msg);
       if (r.batch?.id) setLatestKey(`batch-${r.batch.id}`);
+      tell({ batch: r.batch || {} });
     } catch (ex) {
       setErr(ex.message);
       onAnnounce?.(`Could not switch to batch. ${ex.message}`);
+      playError();
     } finally {
       setSwitchingId(null);
     }
@@ -182,10 +211,14 @@ export default function AutoCapture({
       <h2 id="auto-capture-title" className={compact ? 'sr-only' : undefined}>Take or choose photo</h2>
       {busy ? <ScanningOverlay src={previewUrl} /> : null}
       {!busy && !hasItems ? (
+        <div className="finder">
         <dl className="kv capture-guide">
           <div><dt>One fish</dt><dd>Checks its health</dd></div>
           <div><dt>Fish side by side</dt><dd>Counts them</dd></div>
         </dl>
+          {/* Viewfinder corners. They pulse once when the button is hovered or focused, never on their own. */}
+          <span className="finder-corners" aria-hidden="true" />
+        </div>
       ) : null}
       {useNativeCamera ? (
         <Button className={`${hasItems ? '' : 'primary'} batch-take`} icon={Camera} busy={busy} onClick={captureNative}>
@@ -199,6 +232,7 @@ export default function AutoCapture({
             type="file"
             accept="image/*"
             capture="environment"
+            onClick={() => playShutter()}
             onChange={fromInput}
             disabled={busy}
           />
@@ -217,7 +251,9 @@ export default function AutoCapture({
       {compact ? null : capture}
 
       {batches.length > 0 && (
-        <Card key="batches" title={batches.length > 1 ? `Batch photos (${batches.length})` : undefined} className="auto-batches">
+        <ResultPop key="batches" when={latestKey === `batch-${batches[0].id}`}>
+        <Card title={batches.length > 1 ? `Batch photos (${batches.length})` : undefined} className="auto-batches"
+          mood={batches[0].fish_count ? 'good' : null}>
           <div className="stack">
             {batches.map((b, i) => (
               <BatchResult
@@ -226,6 +262,7 @@ export default function AutoCapture({
                 batch={b}
                 latest={i === 0}
                 highlight={latestKey === `batch-${b.id}`}
+                pop={batches.length > 1 && latestKey === `batch-${b.id}`} // the first one pops with its card
                 onRound={onRound}
                 onAnnounce={onAnnounce}
                 onDelete={removeBatch}
@@ -236,16 +273,21 @@ export default function AutoCapture({
             ))}
           </div>
         </Card>
+        </ResultPop>
       )}
 
       {singleFish.length > 0 && (
         <div key="fish" className="stack">
           <div className="fish-list">
-            {[...singleFish].reverse().map((f) => renderSingleFish(f, {
-              highlight: latestKey === `fish-${f.id}`,
-              onSwitchToBatch: f.photos.some((p) => p.side === 'A') ? () => switchFishToBatch(f) : null,
-              switchingToBatch: switchingId === `fish-${f.id}`,
-            }))}
+            {[...singleFish].reverse().map((f) => (
+              <ResultPop key={f.id} when={latestKey === `fish-${f.id}`}>
+                {renderSingleFish(f, {
+                  highlight: latestKey === `fish-${f.id}`,
+                  onSwitchToBatch: f.photos.some((p) => p.side === 'A') ? () => switchFishToBatch(f) : null,
+                  switchingToBatch: switchingId === `fish-${f.id}`,
+                })}
+              </ResultPop>
+            ))}
           </div>
         </div>
       )}

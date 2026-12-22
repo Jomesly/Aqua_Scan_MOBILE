@@ -1,16 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ChevronRight, Database, Download, FileText, FlaskConical, RefreshCw, RotateCcw, Save, Scale,
-  SlidersHorizontal, SunMoon, Upload, UserRound,
+  SlidersHorizontal, SunMoon, Upload, UserRound, Volume2, VolumeX,
 } from 'lucide-react';
 import { BackLink, Button, Card, Disclosure, Field, LoadError, Loading, Notice, Segmented, Toggle, useToast } from '../components/ui';
 import { useConfirm } from '../components/Motion';
-import { ThemeToggle } from '../components/Shell';
+import { AppThemeToggle } from '../components/Shell';
 import { ApiLink } from '../components/ApiMedia';
 import { ProvisionalTag } from '../components/Status';
 import { useAppUpdates } from '../components/UpdatePrompt';
 import { api, useResource } from '../lib/api';
+import { getSoundOn, playError, setSoundOn, subscribeSound } from '../lib/soundFx';
 import { fmtDateTime, fmtNum } from '../lib/format';
 
 const SECTIONS = [
@@ -33,6 +34,25 @@ function SettingsRow({ to, icon: Icon, label, hint }) {
   );
 }
 
+/** The switch itself plays the preview tick, once sounds are on. */
+function SoundRow() {
+  const on = useSyncExternalStore(subscribeSound, getSoundOn, () => true);
+  const toast = useToast();
+  const change = (next) => {
+    setSoundOn(next);
+    toast(next ? 'Sound effects on' : 'Sound effects off', { key: 'setting', icon: next ? Volume2 : VolumeX });
+  };
+  const Icon = on ? Volume2 : VolumeX;
+  return (
+    <li>
+      <div className="settings-row settings-row-static">
+        <Icon size={20} aria-hidden="true" />
+        <Toggle checked={on} onChange={change}><strong>Sound effects</strong><small>Soft taps and a chime when a check is done</small></Toggle>
+      </div>
+    </li>
+  );
+}
+
 function useAction() {
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
@@ -44,7 +64,7 @@ function useAction() {
       const r = await fn();
       if (ok) toast(ok);
       return r;
-    } catch (e) { setError(e.message); return undefined; } finally { setBusy(null); }
+    } catch (e) { setError(e.message); playError(); return undefined; } finally { setBusy(null); }
   };
   return { busy, error, run, setError };
 }
@@ -198,7 +218,7 @@ function Backup() {
     <div className="grid-2">
       <Card title="Back up" icon={Download}>
         <p>Downloads one .zip with the database (ponds, scans, fish, cutoffs, models) and all photos.</p>
-        <ApiLink className="btn primary" href="/api/backup" download="tilapiers-backup.zip" style={{ marginTop: 12 }}><Download size={18} aria-hidden="true" />Download backup</ApiLink>
+        <ApiLink className="btn primary" href="/api/backup" download="tilapiers-backup.zip" doneMessage="Backup exported" style={{ marginTop: 12 }}><Download size={18} aria-hidden="true" />Download backup</ApiLink>
       </Card>
       <Card title="Restore" icon={Upload}>
         <p>Replaces everything with the contents of a Tilapiers backup.</p>
@@ -312,9 +332,10 @@ export default function Maintenance() {
             <div className="settings-row settings-row-static">
               <SunMoon size={20} aria-hidden="true" />
               <span><strong>Light or dark screen</strong><small>Dark is easier on the eyes at night</small></span>
-              <ThemeToggle />
+              <AppThemeToggle />
             </div>
           </li>
+          <SoundRow />
         </ul>
 
         <h2 className="group-head" id="settings-advanced">Advanced</h2>
