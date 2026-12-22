@@ -1,0 +1,52 @@
+/* Landing and login type voices (docs/DESIGN.md section 2). Kept apart from styles.css because the .lp-* and
+   .login-* rules there are frozen (e2e/frozen-pages.spec.js): their layout, colour and motion stay as they
+   are, and only the voice of the text is set here. Tokens come from styles.css; import this file after it. */
+
+/* Display */
+.lp-hero h1, .lp-head h2, .lp-band h2, .login-card h1, .login-panel-copy h2, .login-brand, .login-panel-brand {
+  font-variation-settings: var(--type-display);
+  font-weight: var(--type-display-weight);
+  letter-spacing: var(--type-display-track);
+  word-spacing: var(--type-display-space);
+  line-height: var(--type-display-leading);
+  font-feature-settings: normal;
+}
+
+/* Metric */
+.lp-proof strong, .lp-measure strong, .lp-mini-stat strong, .lp-float-stats b {
+  font-family: var(--font-sans);
+  font-variation-settings: var(--type-metric);
+  font-weight: var(--type-metric-weight);
+  letter-spacing: var(--type-metric-track);
+  word-spacing: var(--type-display-space);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: normal;
+}
+.lp-float-stats b { font-variation-settings: var(--type-metric-sm); letter-spacing: 0; }
+
+/* UI */
+.lp-links a, .lp-steps h3, .lp-tile h3, .lp-flow h3, .lp-box b, .lp-float-head strong, .lp-float-queue strong {
+  font-variation-settings: var(--type-ui);
+  font-weight: var(--type-ui-weight);
+  font-feature-settings: normal;
+}
+.lp-steps h3, .lp-tile h3, .lp-flow h3 { letter-spacing: -0.012em; }
+
+/* Body: units sitting inside a metric */
+.lp-measure em {
+  font-variation-settings: var(--type-body);
+  font-weight: 450;
+}
+
+/* Label */
+.lp-eyebrow, .lp-kicker, .lp-step-num, .lp-measure small {
+  font-family: var(--font-sans);
+  font-variation-settings: var(--type-label);
+  font-weight: var(--type-label-weight);
+  letter-spacing: var(--type-label-track);
+  font-feature-settings: normal;
+}
+.lp-eyebrow, .lp-kicker { font-size: 0.75rem; text-transform: uppercase; }
+
+/* Mono: the figure captions in the product preview */
+.lp-window-bar span, .lp-growth text { font-variation-settings: normal; font-feature-settings: normal; }

@@ -1,11 +1,52 @@
 /* Tilapiers design system ---------------------------------------------------
    Deep pond teal on cool, faintly green-tinted neutrals; harvest gold as the
    only secondary hue. Status is always icon + text + color, never color alone.
-   Shape rule: containers 18px, controls 10px, status badges full pill. */
+   Shape rule: containers 18px, controls 10px, status badges full pill.
+   Type: five voices cut from one variable font (docs/DESIGN.md section 2). */
+
+/* Allo 1.2.5 by Josh Puckett, SIL OFL 1.1 (src/assets/fonts/allo/OFL.txt). Official, unmodified files,
+   bundled so the app needs no network. Axes: opsz 9-32, wght 100-900, ROND 0-100. */
+@font-face {
+  font-family: 'Allo';
+  src: url('./assets/fonts/allo/AlloVariable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+/* The obliques are separate static drawings (no slant axis); only the regular weight is used. */
+@font-face {
+  font-family: 'Allo';
+  src: url('./assets/fonts/allo/Allo-Oblique.woff2') format('woff2');
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
 
 :root {
-  --font-sans: 'Geist Variable', 'Geist', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-sans: 'Allo', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, 'Cascadia Mono', monospace;
+
+  /* Type voices. Each --type-* is a complete font-variation-settings value: that property does not merge,
+     so always set both axes together. */
+  --type-display: 'opsz' 32, 'ROND' 85;
+  --type-display-weight: 760;
+  --type-display-track: -0.028em;
+  --type-display-leading: 1.12;
+  --type-display-space: 0.07em; /* tight tracking also closes word gaps; this reopens them */
+  --type-metric: 'opsz' 32, 'ROND' 78;
+  --type-metric-sm: 'opsz' 18, 'ROND' 78; /* figures under 18px: same warmth, looser fit */
+  --type-metric-weight: 780;
+  --type-metric-track: -0.022em;
+  --type-ui: 'opsz' 16, 'ROND' 55;
+  --type-ui-weight: 600;
+  --type-ui-track: -0.006em;
+  --type-body: 'opsz' 14, 'ROND' 20;
+  --type-body-weight: 430;
+  --type-body-leading: 1.55;
+  --type-body-features: 'ss02'; /* serifed I, tailed l, footed 1, slashed 0 */
+  --type-label: 'opsz' 11, 'ROND' 0;
+  --type-label-weight: 600;
+  --type-label-track: 0.04em;
 
   --radius-sm: 10px;
   --radius: 18px;
@@ -123,26 +164,28 @@ body {
   margin: 0;
   font-family: var(--font-sans);
   font-size: 16px;
-  line-height: 1.5;
+  font-weight: var(--type-body-weight);
+  font-variation-settings: var(--type-body);
+  line-height: var(--type-body-leading);
   color: var(--text);
   background: var(--ambient), var(--bg);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  font-feature-settings: 'ss01', 'cv11';
+  font-feature-settings: var(--type-body-features);
   text-rendering: optimizeLegibility;
 }
 
 h1, h2, h3, h4 {
   margin: 0;
-  line-height: 1.2;
-  font-weight: 600;
-  letter-spacing: -0.015em;
+  line-height: 1.25;
+  font-weight: var(--type-ui-weight);
+  letter-spacing: -0.012em;
   text-wrap: balance;
 }
 
-h1 { font-size: clamp(1.75rem, 1.2rem + 1.4vw, 2.5rem); letter-spacing: -0.038em; line-height: 1.06; font-weight: 640; }
-h2 { font-size: 1.125rem; letter-spacing: -0.02em; }
+h1 { font-size: clamp(1.75rem, 1.2rem + 1.4vw, 2.5rem); }
+h2 { font-size: 1.125rem; }
 h3 { font-size: 1rem; }
 
 p { margin: 0; text-wrap: pretty; }
@@ -326,7 +369,7 @@ button, input, select, textarea {
     background: color-mix(in srgb, var(--surface) 72%, var(--bg));
     border-right: 1px solid var(--border);
   }
-  .sidebar > .brand { padding: 2px var(--space-2); }
+  .sidebar > .brand { padding: 2px var(--space-2); min-height: 44px; }
 
   .sidenav { display: grid; gap: 2px; }
   .sidenav-label {
@@ -468,11 +511,7 @@ button, input, select, textarea {
 }
 .stat-label { font-size: 0.78125rem; font-weight: 500; color: var(--text-muted); }
 .stat-value {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
   font-size: 1.5rem;
-  font-weight: 550;
-  letter-spacing: -0.04em;
   line-height: 1.15;
   margin-top: 6px;
 }
@@ -793,7 +832,7 @@ table.data th {
   position: sticky;
   top: 0;
 }
-table.data td.num, table.data th.num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+table.data td.num, table.data th.num { text-align: right; }
 table.data td.num { letter-spacing: -0.02em; }
 table.data tbody tr { transition: background var(--dur-fast); }
 table.data tbody tr:hover { background: color-mix(in srgb, var(--primary-soft) 45%, transparent); }
@@ -856,7 +895,7 @@ table.data a:hover { text-decoration: underline; }
 }
 
 .pond-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); }
-.pond-card-head h2 { font-size: 1.25rem; letter-spacing: -0.03em; }
+.pond-card-head h2 { font-size: 1.25rem; }
 .pond-card-head .subtle { margin-top: 4px; }
 .pond-card-head .tag { white-space: nowrap; flex: none; }
 @media (max-width: 480px) { .pond-card { padding: 20px 18px 16px; } }
@@ -984,7 +1023,6 @@ table.data a:hover { text-decoration: underline; }
   width: 26px; height: 26px; border-radius: 50%;
   display: grid; place-items: center;
   background: var(--surface-3); color: var(--text-muted); font-size: 0.75rem;
-  font-family: var(--font-mono);
   transition: background var(--dur), color var(--dur);
 }
 .steps .step.on { color: var(--text); }
@@ -1143,7 +1181,7 @@ h3.sub { margin: var(--space-4) 0 var(--space-2); font-size: 0.95rem; }
 .rlist .tag.demo, .fish-row-head .tag.demo, .pond-row .tag.demo { margin-left: 0; }
 .tag.good { background: var(--good-soft); color: var(--good); margin-left: 6px; }
 .tag + .tag, td .tag { margin-left: 6px; }
-.badge-suffix { font-family: var(--font-mono); font-size: 0.8em; margin-left: 2px; }
+.badge-suffix { font-size: 0.92em; margin-left: 2px; }
 
 .toggle { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; font-size: 0.9375rem; }
 .toggle input { width: 20px; height: 20px; accent-color: var(--primary); }
@@ -1345,7 +1383,7 @@ h3.sub { margin: var(--space-4) 0 var(--space-2); font-size: 0.95rem; }
 .measure { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); margin: 0; }
 .measure div { background: var(--surface-2); box-shadow: var(--hairline); border-radius: var(--radius-sm); padding: 7px 10px; }
 .measure dt { font-size: 0.75rem; font-weight: 500; color: var(--text-subtle); }
-.measure dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 600; font-size: 0.9375rem; }
+.measure dd { margin: 0; font-size: 0.9375rem; }
 .reasons { margin: 0; padding-left: 1.1em; display: grid; gap: 2px; font-size: 0.8125rem; color: var(--text-muted); }
 @media (max-width: 480px) { .measure { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
@@ -1761,7 +1799,7 @@ details.disclosure:not(.card) { margin-top: var(--space-2); }
 @media (min-width: 1024px) { .farm-figs { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .farm-figs div { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); box-shadow: var(--hairline); min-width: 0; }
 .farm-figs dt { font-size: 0.78125rem; font-weight: 500; color: var(--text-muted); }
-.farm-figs dd { margin: 4px 0 0; font-family: var(--font-mono); font-size: 1.375rem; font-weight: 560; letter-spacing: -0.04em; }
+.farm-figs dd { margin: 4px 0 0; font-size: 1.375rem; }
 .farm-figs dd small { font-family: var(--font-sans); font-size: 0.8125rem; color: var(--text-subtle); margin-left: 4px; letter-spacing: 0; }
 .farm-figs dd.foot { margin: 2px 0 0; font-family: var(--font-sans); font-size: 0.75rem; font-weight: 450; letter-spacing: 0; color: var(--text-subtle); }
 .farm-figs .good dd:not(.foot) { color: var(--good); }
@@ -1795,7 +1833,7 @@ html:has(.sticky-actions) { scroll-padding-top: calc(var(--topbar-h) + env(safe-
 .sticky-actions { padding: var(--space-2); }
 .sticky-actions.capture-bar { flex-wrap: nowrap; align-items: center; }
 .capture-bar > .btn { flex: 1 1 auto; min-width: 0; padding: 0 12px; }
-.capture-bar .count { font-family: var(--font-mono); font-size: 0.8125rem; padding: 1px 6px; border-radius: 6px; background: var(--surface-3); color: var(--text-muted); }
+.capture-bar .count { font-size: 0.8125rem; padding: 1px 6px; border-radius: 6px; background: var(--surface-3); color: var(--text-muted); }
 @media (max-width: 400px) { .hide-xs { display: none; } }
 
 /* Completed round: the answer first */
@@ -1808,7 +1846,7 @@ html:has(.sticky-actions) { scroll-padding-top: calc(var(--topbar-h) + env(safe-
 @media (min-width: 768px) { .answer-figs { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .answer-figs > div { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); box-shadow: var(--hairline); min-width: 0; }
 .answer-figs dt { font-size: 0.78125rem; font-weight: 500; color: var(--text-muted); }
-.answer-figs dd { margin: 4px 0 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 1.375rem; font-weight: 560; letter-spacing: -0.04em; }
+.answer-figs dd { margin: 4px 0 0; font-size: 1.375rem; }
 .answer-figs dd small { font-family: var(--font-sans); font-size: 0.78125rem; color: var(--text-subtle); margin-left: 4px; letter-spacing: 0; font-weight: 500; }
 .bar-list { display: grid; }
 @media (max-width: 639.98px) { .bar-row { grid-template-columns: minmax(0, 1fr) minmax(48px, 30%) 32px; } }
@@ -1917,14 +1955,13 @@ td.wrap-cell { white-space: normal; min-width: 220px; }
 .batch-take.is-busy { opacity: 0.7; pointer-events: none; }
 .batch-take:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
 .batch-result { display: grid; gap: var(--space-3); min-width: 0; }
-.batch-answer { font-weight: 650; font-size: 1.0625rem; overflow-wrap: anywhere; margin: 0; }
-.batch-answer.lg { font-size: 1.375rem; letter-spacing: -0.01em; }
+.batch-answer { font-size: 1.0625rem; overflow-wrap: anywhere; margin: 0; }
 .batch-photo { display: block; width: 100%; height: auto; max-width: 100%; border-radius: 10px; box-shadow: var(--hairline); }
 .batch-list summary { min-height: 44px; }
 .batch-fish { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .batch-fish li { display: flex; align-items: center; gap: var(--space-3); min-height: 44px; padding: 0 var(--space-2);
   border-radius: 8px; background: var(--surface-2); min-width: 0; flex-wrap: wrap; }
-.batch-num { font-family: var(--font-mono); font-weight: 650; min-width: 2.5ch; }
+.batch-num { min-width: 2.5ch; }
 
 .tone-aqua { color: var(--primary); background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 22%, transparent); }
 .bar-fill.tone-aqua { background: var(--primary); }
@@ -1934,7 +1971,7 @@ td.wrap-cell { white-space: normal; min-width: 220px; }
 .auto-capture .auto-hint { margin: 0; }
 .auto-capture .auto-detected { margin: 0; font-weight: 600; color: var(--primary); }
 .mode-switch-row { margin-top: var(--space-2); }
-.is-latest { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 12px; }
+.is-latest { outline: 2px solid var(--primary); outline-offset: 8px; border-radius: 12px; }
 
 /* ===================================================================== v2.3 friendly UI + motion
    Grammar: docs/DESIGN.md. Palette tokens only (teal primary, gold accent, green-tinted neutrals).
@@ -2008,7 +2045,7 @@ td.wrap-cell { white-space: normal; min-width: 220px; }
   color: var(--on-primary); background: var(--primary);
   box-shadow: 0 10px 22px -10px color-mix(in srgb, var(--primary) 80%, transparent);
 }
-.scan-hero-text h2 { font-size: 1.5rem; letter-spacing: -0.03em; margin: 0; }
+.scan-hero-text h2 { font-size: 1.5rem; margin: 0; }
 .scan-hero-text p { margin: 6px 0 0; color: var(--text-muted); font-size: 1rem; max-width: 46ch; }
 .scan-hero-actions { display: grid; gap: var(--space-3); justify-items: stretch; }
 .hero-cta { min-height: 56px; font-size: 1.0625rem; justify-content: center; border-radius: 14px; }
@@ -2128,7 +2165,7 @@ td.wrap-cell { white-space: normal; min-width: 220px; }
 .verdict { display: grid; gap: 10px; padding: var(--space-4); border-radius: 14px; border: 1px solid transparent; }
 .verdict-head { display: flex; align-items: center; gap: 10px; }
 .verdict-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--surface); box-shadow: var(--hairline); flex: none; }
-.verdict-title { margin: 0; font-size: 1.25rem; letter-spacing: -0.02em; color: var(--text); }
+.verdict-title { margin: 0; font-size: 1.375rem; color: var(--text); }
 .verdict-sure { display: grid; gap: 6px; }
 .verdict-sure-label { font-size: 0.875rem; font-weight: 600; color: var(--text-muted); }
 .verdict-bar { display: block; height: 8px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, currentColor 14%, var(--surface)); }
@@ -2150,7 +2187,7 @@ td.wrap-cell { white-space: normal; min-width: 220px; }
   position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px;
   border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: #ffffff; background: rgba(4, 14, 12, 0.7);
 }
-.batch-answer.lg { font-size: 1.75rem; letter-spacing: -0.03em; }
+.batch-answer.lg { font-size: 1.75rem; }
 .batch-fish { display: flex; flex-wrap: wrap; gap: 8px; }
 .batch-fish li { border-radius: 999px; padding: 0 6px 0 12px; gap: 8px; flex-wrap: nowrap; }
 .batch-result .mode-switch-row .btn { border-radius: 999px; min-height: 44px; }
@@ -2237,3 +2274,104 @@ td.wrap-cell { white-space: normal; min-width: 220px; }
 }
 .tech-details { margin-top: var(--space-2); }
 .tech-details .disclosure-body { display: grid; gap: var(--space-2); }
+
+/* ===================================================================== v2.3.1 type voices (Allo)
+   One family, five voices, plus Geist Mono for thesis data. Which voice an element speaks in is decided
+   here and nowhere else; sizes stay with the components above. Landing and login: landing-type.css. */
+
+/* 1. Display: big, round and warm. */
+.type-display,
+h1, .scan-hero-text h2, .verdict-title, .brand {
+  font-variation-settings: var(--type-display);
+  font-weight: var(--type-display-weight);
+  letter-spacing: var(--type-display-track);
+  word-spacing: var(--type-display-space);
+  line-height: var(--type-display-leading);
+  font-feature-settings: normal;
+}
+
+/* 2. Metric: the same warmth in tabular figures, so a count-up never shifts sideways. */
+.type-metric,
+.stat-value, .answer-figs dd, .farm-figs dd, .measure dd, .batch-answer {
+  font-variation-settings: var(--type-metric);
+  font-weight: var(--type-metric-weight);
+  letter-spacing: var(--type-metric-track);
+  word-spacing: var(--type-display-space);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: normal;
+}
+.stat-value, .answer-figs dd, .farm-figs dd, .batch-answer { line-height: 1.15; }
+.measure dd { font-variation-settings: var(--type-metric-sm); letter-spacing: -0.01em; }
+/* Three across on a phone leaves 71px: "100.0%" has to fit. */
+@media (max-width: 479px) { .stats.three .stat-value { font-size: 1.1875rem; } }
+.verdict-sure-label .type-metric { font-size: 1.125rem; color: var(--text); }
+
+/* 3. UI: medium-round and sturdy, for anything that is tapped or names a thing. */
+.type-ui,
+h2, h3, h4,
+.btn, .badge, .tag, .status-pill, .demo-badge, .demo-pill, .resume-pill, .capture-chips li,
+.bottomnav a, .sidenav a, .topbar-title, .back-link, .inline-link, .skip-link, .tab, .action-menu-item, .user-chip,
+.segmented label, .choice, .toggle, .field label, .field .label, .label-text,
+details.disclosure > summary, .farm-summary > summary, .fish-row-more > summary, .server-toggle,
+.scan-steps li, .steps .step, .steps-compact, .batch-num, .capture-bar .count,
+.section-label, .sub-h, .empty strong, .settings-row strong, .account-who strong, .pond-pick strong,
+.pond-row-link, .round-row-top strong, .fish-row-head strong, .auto-detected,
+.scan-overlay-label, .photo-busy, .batch-photo-hint, .toast {
+  font-variation-settings: var(--type-ui);
+  font-weight: var(--type-ui-weight);
+  font-feature-settings: normal;
+}
+.btn, .badge, .tag, .status-pill, .bottomnav a, .sidenav a { letter-spacing: var(--type-ui-track); }
+/* Date on its own line, so every past check wraps the same way whatever its digits measure. */
+.timeline-item .round-row-top strong { flex-basis: 100%; }
+.badge-suffix, .batch-num, .capture-bar .count, .scan-steps b, .steps .step b { font-variant-numeric: tabular-nums; }
+
+/* 4. Body: crisp, open, with I l 1 0 kept apart. It is the default (see body); this puts it back on the
+   quiet text and units that sit inside a louder voice. */
+.type-body,
+.input, .select, .textarea,
+.brand small, .user-chip small, .disclosure-meta, .farm-summary-line, .demo-pill-tip,
+.stat-value small, .answer-figs dd small, .farm-figs dd small, .farm-figs dd.foot {
+  font-variation-settings: var(--type-body);
+  font-feature-settings: var(--type-body-features);
+  word-spacing: normal;
+}
+.brand small { letter-spacing: 0; }
+.input, .select, .textarea { font-weight: 450; letter-spacing: 0; }
+.brand small, .farm-figs dd small, .farm-figs dd.foot { font-weight: 450; line-height: 1.4; }
+/* True oblique: scientific names, quoted words and asides. */
+em, cite, dfn, .answer-note { font-style: italic; }
+.prose em, .answer-note { font-weight: 400; }
+
+/* 5. Label: sharp, small and tracked. Only the short eyebrows are capitals: table heads carry units
+   (g, cm, R²) whose case has meaning. */
+.type-label,
+.page-head .eyebrow, .sidenav-label, table.data th, .confusion th,
+.stat-label, .answer-figs dt, .farm-figs dt, .measure dt, .status-pair .k, .answer-badges .k,
+.pond-card-head .subtle, .pond-status-head .subtle {
+  font-variation-settings: var(--type-label);
+  font-weight: var(--type-label-weight);
+  letter-spacing: var(--type-label-track);
+  font-feature-settings: normal;
+}
+.pond-card-head .subtle, .pond-status-head .subtle { font-size: 0.8125rem; font-weight: 500; }
+.page-head .eyebrow, .sidenav-label { text-transform: uppercase; }
+.page-head .eyebrow { font-size: 0.75rem; }
+.page-head .eyebrow .tag { text-transform: none; }
+.farm-figs dt { font-size: 0.75rem; } /* keeps "Fish weight in ponds" on one line at 390px */
+
+/* Labels wrap to different heights in a row of tiles; figures still share one line. */
+.stats .stat { display: flex; flex-direction: column; }
+.stats .stat-value { margin-top: auto; padding-top: 6px; }
+
+/* Light text on dark looks heavier than it is. */
+[data-theme='dark'] { --type-body-weight: 400; }
+
+/* Mono: formulas, model terms, versions, evaluation tables and chart axes. */
+.mono, .num, table.data td.num, .checklist .val, .server-pill, .chart text, .chart-tip {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-variation-settings: normal;
+  font-feature-settings: normal;
+}
+table.data th.num { font-family: var(--font-sans); }

@@ -185,7 +185,7 @@ function Verdict({ cls, conf }) {
       </div>
       {pct != null && (
         <div className="verdict-sure">
-          <span className="verdict-sure-label">How sure: {pct}%</span>
+          <span className="verdict-sure-label">How sure: <span className="type-metric">{pct}%</span></span>
           <span className="verdict-bar" aria-hidden="true">
             <motion.span
               className="verdict-bar-fill"

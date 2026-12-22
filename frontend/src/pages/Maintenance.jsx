@@ -268,7 +268,7 @@ function AppUpdates() {
   return (
     <Card title="App updates" icon={RefreshCw} className="stack-card">
       <p>
-        Installed version: <strong>{installed ? `v${installed.version}` : '…'}</strong>
+        Installed version: <strong className="mono">{installed ? `v${installed.version}` : '…'}</strong>
         {installed?.build ? ` (build ${installed.build})` : ''}
       </p>
       <p className="subtle">Updates come from the Aqua Scan releases on GitHub. Checking needs an internet connection; screening and records work offline.</p>

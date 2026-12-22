@@ -1,4 +1,4 @@
-# Aqua Scan (Tilapiers) design system: v2.3 "Friendly pond"
+# Aqua Scan (Tilapiers) design system: v2.3.1 "Friendly pond"
 
 This file is the source of truth for how the app looks, reads and moves. Code follows this file; if the two
 disagree, fix the code or update this file in the same change.
@@ -42,11 +42,36 @@ Rules:
 
 ## 2. Typography
 
-- One family: **Geist Variable** for everything, **Geist Mono** only for figures (counts, weights, percentages)
-  so numbers align. No serif.
-- Base 16px, line-height 1.5. Page titles `clamp(1.75rem, …, 2.5rem)`, weight 640, tight tracking.
-- Hero numbers (tilapia counted, confidence) are mono, 2.25 to 3rem, `tabular-nums`.
-- No eyebrows in tracked capitals. Small labels are sentence case, body face, one step smaller.
+One family, five voices. The app is set in **Allo** (Josh Puckett, SIL OFL 1.1), a variable sans whose corners can go
+from sharp to fully round. Warm round type greets the farmer; sharp type labels the data. **Geist Mono** stays for
+thesis material only.
+
+Axes, read from the font binary: `opsz` 9 to 32, `wght` 100 to 900, `ROND` 0 to 100. There is no slant axis; italics
+come from the separate true oblique file.
+
+| Voice | Token | opsz / ROND / weight | Tracking, leading | Used for |
+|---|---|---|---|---|
+| Display | `--type-display` | 32 / 85 / 760 | -0.028em, 1.12 | landing headline, Home greeting, page and pond titles, verdicts, brand |
+| Metric | `--type-metric` | 32 / 78 / 780 (`-sm`: opsz 18) | -0.022em, tabular | "12 tilapia counted", stat values, confidence % |
+| UI | `--type-ui` | 16 / 55 / 600 | -0.006em | buttons, nav, badges, card titles, sheet headings, field labels |
+| Body | `--type-body` | 14 / 20 / 430 (400 in dark) | 0, 1.55 | paragraphs, tips, FAQs, About, inputs, timeline |
+| Label | `--type-label` | 11 / 0 / 600 | +0.04em | eyebrows, table heads, stat labels, check dates |
+| Mono | `--font-mono` | Geist Mono | 0, tabular | formulas, model terms, versions, evaluation tables, chart axes |
+
+Rules:
+- Pick a voice, never raw axis values. `font-variation-settings` does not merge, so every token sets both axes. The
+  voice of each element is decided in one place: the "type voices" section at the end of `styles.css` (Landing and
+  Login: `landing-type.css`). New elements can use the `.type-display`, `.type-metric`, `.type-ui`, `.type-body` and
+  `.type-label` classes.
+- Display and Metric are tracked tight, so they also set `word-spacing: var(--type-display-space)`. Without it, "sick,
+  how" closes up.
+- Body turns on `ss02`, which keeps I, l, 1 and 0, O apart. The louder voices turn it off.
+- Capitals are for short eyebrows only, 12px or larger. Table heads and stat labels stay in sentence case, because
+  units (g, cm, R²) have meaningful case.
+- Italic is the true oblique, for scientific names (*Oreochromis niloticus*), quotes and asides. Never a slanted fake.
+- Base size 16px. Page titles `clamp(1.75rem, …, 2.5rem)`.
+- **Offline always.** Fonts are bundled from `frontend/src/assets/fonts/allo/` with their `OFL.txt`. No font CDN, no
+  external `<link>` or `@import`.
 - New copy never uses the em-dash. (A lone "—" still stands for "no value" inside data tables.)
 
 ## 3. Space, shape, elevation
@@ -135,6 +160,7 @@ Components live in `frontend/src/components/Motion.jsx`: `PageTransition`, `Stag
 
 - Landing (`/welcome`) and Login (`/login`) keep their layout, copy, palette, tag-and-class tree and every
   `.lp-*` / `.login-*` CSS rule. Their motion is added only through framer-motion props on existing elements
-  (no new elements, no edited rules).
+  (no new elements, no edited rules). Their type voice is set in `frontend/src/landing-type.css`, which holds only
+  font, tracking, leading, eyebrow size and case; it never touches layout, colour or motion.
 - Every route, `?tab=` deep link, CSV export, backup/restore, auto single/batch capture, the 1-tap mode switch,
   Side B capture and offline SQLite behaviour is unchanged. This release touches `frontend/src/**` UI only.
