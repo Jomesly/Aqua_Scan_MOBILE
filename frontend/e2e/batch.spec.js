@@ -3,7 +3,8 @@ import { expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { apiJSON, openRoute, test } from './fixtures.js';
 
-const batchPhoto = fileURLToPath(new URL('../../docs/demo-photos/fish5-no-defect-sideA.jpg', import.meta.url));
+// Two whole demo fish side by side (fish5 + fish6).
+const batchPhoto = fileURLToPath(new URL('./assets/auto-grid-2-fish.jpg', import.meta.url));
 
 async function expectTouchTarget(target, name) {
   await expect(target).toBeVisible();

@@ -136,7 +136,7 @@ def test_real_auto_single_photo(name, expected, real_models, tmp_path):
 @pytest.mark.parametrize("name,columns,indices,exact", [
     ("montage-2x3.jpg", 3, [0, 1, 2, 3, 4, 5], False),
     ("grid-2-fish.jpg", 2, [4, 5], True),
-    ("grid-4-fish.jpg", 2, [0, 2, 4, 5], False),
+    ("grid-4-fish.jpg", 2, [0, 1, 4, 5], False),
 ])
 def test_real_auto_batch_photo(name, columns, indices, exact, real_models, tmp_path):
     stems = list(DEMO_CASES)
