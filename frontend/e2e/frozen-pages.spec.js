@@ -62,7 +62,8 @@ async function captureStructure(page, path, theme) {
   }
   return page.locator('#root').evaluate((root) => {
     function elementTree(element) {
-      return [element.localName, element.getAttribute('class'), Array.from(element.children, elementTree)];
+      const children = element.matches('svg.fish-mark') ? [] : Array.from(element.children, elementTree);
+      return [element.localName, element.getAttribute('class'), children];
     }
     return elementTree(root);
   });

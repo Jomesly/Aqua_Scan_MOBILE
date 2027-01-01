@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigationType } from 'react-router-dom';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   BookOpen, Camera, CircleHelp, ClipboardCheck, Home, LogOut, Moon, Settings, Sun, UserRound, Waves,
 } from 'lucide-react';
@@ -10,28 +10,18 @@ import { ActionMenu, Loading, useToast } from './ui';
 import { UpdateProvider } from './UpdatePrompt';
 import { PageTransition, SPRING_PILL, SPRING_PRESS } from './Motion';
 
-/** Brand mark: a Nile tilapia (spiny back fin, barred tail) inside a gold ring that fills toward harvest size. */
+/** Brand mark (Concept B — Pond Drop): 45° geometric water drop with a Nile tilapia carved in negative space. */
+const POND_DROP_PATH =
+  'M 120.929 23.620 A 10 10 0 0 1 135.071 23.620 L 190.225 78.775 A 88 88 0 1 1 65.775 78.775 Z ' +
+  'M 194 143 C 182 164 158 177 133 176 C 114 175 101 164 92 152 C 82 161 72 167 64 166 ' +
+  'C 61 166 61 163 62 160 C 69 149 69 136 64 124 C 63 121 64 119 67 119 C 75 120 84 127 93 136 ' +
+  'C 104 121 120 112 141 113 C 164 114 183 126 194 143 Z ' +
+  'M 156.8 139 A 8.2 8.2 0 1 1 173.2 139 A 8.2 8.2 0 1 1 156.8 139 Z';
+
 export function FishMark({ size = 34 }) {
-  const cut = 'var(--mark-cut, #0b4f4a)';
-  const reduce = useReducedMotion();
   return (
-    <svg className="fish-mark" width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" fill="none">
-      <circle cx="24" cy="24" r="21" stroke="currentColor" strokeWidth="2.4" opacity=".2" />
-      {/* The harvest ring draws itself in once when the mark first appears. */}
-      <motion.circle cx="24" cy="24" r="21" stroke="#f2b84b" strokeWidth="2.4" strokeLinecap="round"
-        transform="rotate(118 24 24)"
-        initial={reduce ? false : { pathLength: 0 }} animate={{ pathLength: 0.68 }}
-        transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1], delay: 0.15 }} />
-      <g transform="translate(23.6 24) scale(.9) translate(-24.6 -24.6)">
-        <path fill="currentColor" d="M13.2 18.1l1.2-2.5 1.2 1.6 1.4-2.6 1.3 1.9 1.5-2.4 1.4 2.1 1.5-2 1.3 2.1c3.6-.7 7.2.9 9 4.1z" />
-        <path fill="currentColor" d="M23 31.2l3.4 3.4c2.2-1 4-2.8 4.8-5.4z" />
-        <path fill="currentColor" d="M7 24.6c.8-4.5 5.6-7.6 11.8-7.8 6.2-.2 11.4 2 14.4 5.2l.4 2.4-.4 2.4c-3 3.2-8 5-14 5-6.6 0-11.4-2.8-12.2-7.2z" />
-        <path fill="currentColor" d="M32.8 21.6c2.4-1.6 5.8-2.4 8-2 1 1.6 1.4 3.2 1.4 4.8s-.4 3.2-1.4 4.8c-2.2.4-5.6-.4-8-2z" />
-        <path d="M36 21v6.8M38.6 20.2v8.4" stroke={cut} strokeWidth="1.1" strokeLinecap="round" opacity=".5" />
-        <path d="M14.6 19.4c-1.4 3-1.4 7.2 0 10.2" stroke={cut} strokeWidth="1.3" strokeLinecap="round" opacity=".5" />
-        <circle cx="10.6" cy="23.3" r="1.7" fill="#f2b84b" />
-        <circle cx="10.3" cy="23.1" r=".7" fill={cut} />
-      </g>
+    <svg className="fish-mark" width={size} height={size} viewBox="0 0 256 256" aria-hidden="true" fill="none">
+      <path fill="currentColor" fillRule="evenodd" d={POND_DROP_PATH} />
     </svg>
   );
 }

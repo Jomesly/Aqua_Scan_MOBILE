@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="aquascan-favicon-title">
+  <title id="aquascan-favicon-title">Aqua Scan / Tilapiers</title>
+  <style>
+    .mark { fill: #00756b; }
+    @media (prefers-color-scheme: dark) { .mark { fill: #40d0be; } }
+  </style>
+  <path class="mark" fill-rule="evenodd" d="M 120.929 28.620 A 10 10 0 0 1 135.071 28.620 L 190.225 83.775 A 88 88 0 1 1 65.775 83.775 Z M 194 148 C 182 169 158 182 133 181 C 114 180 102 171 92 161 C 82 169 72 173 64 172 C 61 172 61 169 62 166 C 69 155 69 141 64 128 C 63 125 64 123 67 123 C 75 124 84 130 93 137 C 104 124 120 117 141 118 C 164 119 183 131 194 148 Z M 158.5 152 A 9.5 9.5 0 1 1 177.5 152 A 9.5 9.5 0 1 1 158.5 152 Z"/>
+</svg>
